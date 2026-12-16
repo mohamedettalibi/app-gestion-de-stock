@@ -11,7 +11,7 @@ src-tauri/gen/
 *.db-shm
 *.db-wal
 
-# Données et exécution locales (start.sh / start.ps1)
+# Données et exécution locales (start.ps1)
 data/
 logs/
 run/

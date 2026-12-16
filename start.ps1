@@ -1,13 +1,21 @@
 # =============================================================================
-# AtelierPro - demarrage de l'intranet sous Windows (backend Rust + nginx)
+# AtelierPro - lanceur de production sous Windows (backend Rust + nginx)
 # =============================================================================
 #
 # Utilisation (PowerShell) :
 #   .\start.ps1
 #   $env:ATELIERPRO_HTTP_PORT = "8088"; .\start.ps1
 #
-# Le script verifie cargo, node/npm et nginx, compile le frontend et le serveur
-# Rust, lance le backend en arriere-plan puis demarre (ou recharge) nginx.
+# Script de production : il ne compile rien et n'exige ni Rust/Cargo, ni
+# Node.js/npm. Il demarre le binaire Windows deja compile
+# (src-tauri\target\release\atelierpro-server.exe par defaut), sert le
+# frontend deja compile (dist\) via nginx et affiche l'URL intranet.
+#
+# Compilation (machine de developpement Windows uniquement) :
+#   npm ci
+#   npm run build
+#   cargo build --release --manifest-path src-tauri\Cargo.toml `
+#     --features server --bin atelierpro-server
 # =============================================================================
 
 $ErrorActionPreference = "Stop"
@@ -17,6 +25,22 @@ function Test-IsAdmin {
         $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
         $principal = New-Object Security.Principal.WindowsPrincipal($identity)
         return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    } catch {
+        return $false
+    }
+}
+
+function Test-WindowsExecutable($path) {
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $false }
+    try {
+        $stream = [System.IO.File]::OpenRead($path)
+        try {
+            $first = $stream.ReadByte()
+            $second = $stream.ReadByte()
+        } finally {
+            $stream.Dispose()
+        }
+        return ($first -eq 0x4D -and $second -eq 0x5A)  # "MZ" (PE Windows)
     } catch {
         return $false
     }
@@ -56,13 +80,14 @@ $BackendBind = if ($env:ATELIERPRO_BIND) { $env:ATELIERPRO_BIND } else { "127.0.
 $DataDir = if ($env:ATELIERPRO_DATA_DIR) { $env:ATELIERPRO_DATA_DIR } else { Join-Path $Root "data" }
 $LogsDir = Join-Path $Root "logs"
 $RunDir = Join-Path $Root "run"
+$DistDir = Join-Path $Root "dist"
+$DistIndex = Join-Path $DistDir "index.html"
 $NginxSource = Join-Path $Root "nginx\nginx.conf"
 $NginxRuntime = Join-Path $RunDir "nginx.conf"
 $BackendPidFile = Join-Path $RunDir "backend.pid"
 $NginxPidFile = Join-Path $RunDir "nginx.pid"
 $BackendLog = Join-Path $LogsDir "backend.log"
 $BackendErrLog = Join-Path $LogsDir "backend.err.log"
-$BackendBin = Join-Path $Root "src-tauri\target\release\atelierpro-server.exe"
 
 $BackendPort = ($BackendBind -split ":")[-1]
 if ("$Port" -eq "$BackendPort") {
@@ -82,60 +107,47 @@ function Write-Step($message) {
     Write-Host "[atelierpro] $message" -ForegroundColor Cyan
 }
 
-function Require-Command($name, $hint) {
-    if (-not (Get-Command $name -ErrorAction SilentlyContinue)) {
-        throw "$name est introuvable. $hint"
-    }
-}
-
 # ---------------------------------------------------------------------------
-# 1. Verification des outils
+# 1. Verification du paquet de production (aucune compilation)
 # ---------------------------------------------------------------------------
-$cargoHome = Join-Path $env:USERPROFILE ".cargo\bin"
-if (Test-Path (Join-Path $cargoHome "cargo.exe")) {
-    $env:PATH = "$cargoHome;$env:PATH"
+$backendCandidates = @()
+if ($env:ATELIERPRO_BACKEND_BIN) {
+    $backendCandidates += $env:ATELIERPRO_BACKEND_BIN
 }
+$backendCandidates += @(
+    (Join-Path $Root "src-tauri\target\release\atelierpro-server.exe"),
+    (Join-Path $Root "backend\atelierpro-server.exe"),
+    (Join-Path $Root "atelierpro-server.exe")
+)
 
-# Outils portables fournis dans outils\ : le Node.js embarque est prioritaire
-# pour garantir la version attendue par le projet.
-$bundledNode = Join-Path $Root "outils\nodejs"
-if (Test-Path (Join-Path $bundledNode "node.exe")) {
-    $env:PATH = "$bundledNode;$env:PATH"
-}
-
-Require-Command "cargo" "Installez Rust avec outils\installer.bat (ou depuis https://rustup.rs/)."
-Require-Command "rustc" "Installez Rust avec outils\installer.bat (ou depuis https://rustup.rs/)."
-Require-Command "node" "Installez Node.js avec outils\installer.bat (ou depuis https://nodejs.org/)."
-Require-Command "npm" "Installez Node.js avec outils\installer.bat (npm est inclus)."
-
-# Vite 7 exige Node.js 20.19+ (ou 22.12+). Le Node.js fourni dans outils\nodejs
-# est prioritaire ; ce controle evite un echec obscur si un vieux Node est utilise.
-$nodeVersion = (& node.exe --version 2>$null | Out-String).Trim()
-if ($nodeVersion -match '^v(\d+)\.(\d+)\.') {
-    $nodeMajor = [int]$Matches[1]
-    $nodeMinor = [int]$Matches[2]
-    if ($nodeMajor -lt 20 -or ($nodeMajor -eq 20 -and $nodeMinor -lt 19)) {
-        throw "Node.js $nodeVersion est trop ancien : Vite 7 exige Node.js 20.19 ou superieur. Utilisez le Node.js fourni dans outils\nodejs."
+$BackendBin = $null
+foreach ($candidate in $backendCandidates) {
+    if (Test-WindowsExecutable $candidate) {
+        $BackendBin = $candidate
+        break
     }
-} else {
-    Write-Warning "Version de Node.js illisible ($nodeVersion)."
+}
+if (-not $BackendBin) {
+    $existing = $backendCandidates |
+        Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
+        Select-Object -First 1
+    if ($existing) {
+        throw "Le binaire serveur trouve ($existing) n'est pas un executable Windows (PE/MZ). Compilez atelierpro-server.exe sous Windows avec Cargo, puis relancez start.ps1."
+    }
+    throw "Binaire serveur Windows introuvable. Compilez src-tauri\target\release\atelierpro-server.exe sur une machine de developpement Windows (cargo build --release --manifest-path src-tauri\Cargo.toml --features server --bin atelierpro-server), copiez-le sur le serveur ou definissez ATELIERPRO_BACKEND_BIN."
 }
 
-# Tauri 2.13 et rusqlite 0.41 exigent Rust 1.92+.
-$rustVersion = (& rustc --version 2>$null | Out-String).Trim()
-if ($rustVersion -match 'rustc (\d+)\.(\d+)\.') {
-    $rustMajor = [int]$Matches[1]
-    $rustMinor = [int]$Matches[2]
-    if ($rustMajor -lt 1 -or ($rustMajor -eq 1 -and $rustMinor -lt 92)) {
-        throw "Rust $rustVersion est trop ancien : Rust 1.92+ est requis. Lancez outils\installer.bat pour mettre a jour la toolchain."
-    }
-} else {
-    Write-Warning "Version de Rust illisible ($rustVersion)."
+if (-not (Test-Path -LiteralPath $DistIndex -PathType Leaf)) {
+    throw "Frontend compile introuvable ($DistIndex). Executez npm run build sur une machine de developpement Windows, puis copiez le dossier dist\ sur le serveur."
+}
+
+if (-not (Test-Path -LiteralPath $NginxSource -PathType Leaf)) {
+    throw "Configuration nginx introuvable : $NginxSource"
 }
 
 $Nginx = $null
 $bundledNginx = Join-Path $Root "outils\nginx\nginx.exe"
-if (Test-Path $bundledNginx) {
+if (Test-Path -LiteralPath $bundledNginx -PathType Leaf) {
     $Nginx = $bundledNginx
 } else {
     $nginxCommand = Get-Command nginx -ErrorAction SilentlyContinue
@@ -149,7 +161,7 @@ if (Test-Path $bundledNginx) {
             "C:\Program Files\nginx\nginx.exe"
         )
         foreach ($candidate in $candidates) {
-            if (Test-Path $candidate) {
+            if (Test-Path -LiteralPath $candidate -PathType Leaf) {
                 $Nginx = $candidate
                 break
             }
@@ -157,92 +169,16 @@ if (Test-Path $bundledNginx) {
     }
 }
 if (-not $Nginx) {
-    throw "nginx est introuvable. Lancez outils\installer.bat (nginx est fourni dans outils\nginx), ou ajoutez nginx.exe au PATH."
+    throw "nginx est introuvable. Le dossier outils\nginx\nginx.exe doit etre present, ou ajoutez nginx.exe au PATH."
 }
 
 # ---------------------------------------------------------------------------
-# 2. Dependances et build frontend
-# ---------------------------------------------------------------------------
-$nodeModules = Join-Path $Root "node_modules"
-$lockFile = Join-Path $Root "package-lock.json"
-
-# Un dossier node_modules peut exister sans etre utilisable sous Windows :
-# - copie depuis Linux/macOS (les binaires .bin/tsc.cmd et esbuild sont absents
-#   ou incompatibles) ;
-# - installation faite avec --omit=dev (typescript et vite manquent).
-# On verifie donc la presence reelle des outils de build, pas seulement le dossier.
-function Test-NpmBuildTools {
-    if (-not (Test-Path $nodeModules)) { return $false }
-    $tsc = Join-Path $nodeModules ".bin\tsc.cmd"
-    $vite = Join-Path $nodeModules ".bin\vite.cmd"
-    return ((Test-Path $tsc) -and (Test-Path $vite))
-}
-
-$needInstall = -not (Test-NpmBuildTools)
-if (-not $needInstall) {
-    $marker = Join-Path $nodeModules ".package-lock.json"
-    if ((Test-Path $lockFile) -and
-        ((-not (Test-Path $marker)) -or
-         ((Get-Item $lockFile).LastWriteTimeUtc -gt (Get-Item $marker).LastWriteTimeUtc))) {
-        $needInstall = $true
-    }
-}
-
-if ($needInstall) {
-    if (Test-Path $nodeModules) {
-        Write-Step "Dependances npm incompletes ou venant d'un autre systeme : reinstallation propre..."
-    } else {
-        Write-Step "Installation des dependances npm..."
-    }
-    # --include=dev force l'installation de typescript/vite meme si NODE_ENV ou
-    # la configuration npm imposent une installation de production.
-    if (Test-Path $lockFile) {
-        # Suppression explicite : un node_modules copie depuis Linux contient des
-        # liens symboliques que npm ci ne remplace pas toujours correctement.
-        if (Test-Path $nodeModules) {
-            Remove-Item -LiteralPath $nodeModules -Recurse -Force -ErrorAction SilentlyContinue
-        }
-        & npm.cmd ci --include=dev
-        if ($LASTEXITCODE -ne 0) {
-            Write-Warning "npm ci a echoue (fichiers verrouilles ou verrou desynchronise), nouvelle tentative avec npm install..."
-            Remove-Item -LiteralPath $nodeModules -Recurse -Force -ErrorAction SilentlyContinue
-            & npm.cmd install --include=dev
-        }
-    } else {
-        if (Test-Path $nodeModules) {
-            Remove-Item -LiteralPath $nodeModules -Recurse -Force -ErrorAction SilentlyContinue
-        }
-        & npm.cmd install --include=dev
-    }
-    if ($LASTEXITCODE -ne 0) { throw "L'installation des dependances npm a echoue." }
-    if (-not (Test-NpmBuildTools)) {
-        throw "Les outils de build (typescript/vite) restent introuvables apres installation. Verifiez la connexion reseau puis relancez start.bat."
-    }
-} else {
-    Write-Step "Dependances npm deja presentes."
-}
-
-Write-Step "Compilation du frontend (npm run build)..."
-& npm.cmd run build
-if ($LASTEXITCODE -ne 0) { throw "npm run build a echoue." }
-
-# ---------------------------------------------------------------------------
-# 3. Build du serveur Rust
-# ---------------------------------------------------------------------------
-Write-Step "Compilation du serveur Rust en release..."
-& cargo build --release --manifest-path (Join-Path $Root "src-tauri\Cargo.toml") --features server --bin atelierpro-server
-if ($LASTEXITCODE -ne 0) { throw "La compilation du serveur Rust a echoue." }
-if (-not (Test-Path $BackendBin)) {
-    throw "Binaire serveur introuvable apres compilation : $BackendBin"
-}
-
-# ---------------------------------------------------------------------------
-# 4. Dossiers d'execution
+# 2. Dossiers d'execution
 # ---------------------------------------------------------------------------
 New-Item -ItemType Directory -Force -Path $LogsDir, $RunDir, $DataDir | Out-Null
 
 # ---------------------------------------------------------------------------
-# 5. Demarrage du backend
+# 3. Demarrage du backend
 # ---------------------------------------------------------------------------
 if (Test-Path $BackendPidFile) {
     $oldId = Get-Content $BackendPidFile -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -308,17 +244,13 @@ if (-not $healthy) {
     if (Test-Path $BackendErrLog) { Get-Content $BackendErrLog -Tail 30 -Encoding UTF8 | Write-Host }
     Stop-Process -Id $backend.Id -Force -ErrorAction SilentlyContinue
     Remove-Item $BackendPidFile -Force -ErrorAction SilentlyContinue
-    throw "Demarrage du backend interrompu."
+    throw "Demarrage du backend interrompu. Verifiez aussi que le Visual C++ Redistributable (x64) est installe."
 }
 Write-Step "Backend pret (PID $($backend.Id))."
 
 # ---------------------------------------------------------------------------
-# 6. Configuration nginx d'execution
+# 4. Configuration nginx d'execution
 # ---------------------------------------------------------------------------
-if (-not (Test-Path $NginxSource)) {
-    throw "Configuration nginx introuvable : $NginxSource"
-}
-
 $config = [System.IO.File]::ReadAllText($NginxSource, [System.Text.Encoding]::UTF8)
 $config = $config -replace '(?m)^\s*listen 80;.*$', "    listen $Port;"
 # IPv6 est desactive dans la copie Windows pour eviter un echec de bind sur
@@ -332,7 +264,7 @@ $config = $config -replace 'proxy_pass http://127\.0\.0\.1:8080;', "proxy_pass h
 
 # Nginx pour Windows ne recoit pas de prefixe : les chemins de la copie
 # d'execution sont rendus absolus pour rester independants du dossier courant.
-$distPath = (Join-Path $Root "dist").Replace('\', '/')
+$distPath = $DistDir.Replace('\', '/')
 $logsPath = $LogsDir.Replace('\', '/')
 $runPath = $RunDir.Replace('\', '/')
 $config = $config -replace 'pid\s+run/nginx\.pid;', "pid `"$runPath/nginx.pid`";"
@@ -383,10 +315,24 @@ if (-not $nginxOk) {
 }
 
 # ---------------------------------------------------------------------------
-# 7. URL finale
+# 5. URL finale
 # ---------------------------------------------------------------------------
 $url = if ($Port -eq 80) { "http://localhost/" } else { "http://localhost:$Port/" }
+$lanAddresses = @()
+try {
+    $lanAddresses = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+        Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' } |
+        Select-Object -ExpandProperty IPAddress)
+} catch {
+    # Commande indisponible sur certaines editions : l'URL locale suffit.
+}
 Write-Step "AtelierPro est disponible sur : $url"
+if ($lanAddresses.Count -gt 0) {
+    $portSuffix = if ($Port -eq 80) { "" } else { ":$Port" }
+    foreach ($ip in $lanAddresses) {
+        Write-Step "Acces reseau intranet : http://${ip}${portSuffix}/"
+    }
+}
 Write-Step "API locale : http://$BackendBind/api/health"
 Write-Step "Journaux : $LogsDir\backend.log et $LogsDir\nginx-error.log"
 Write-Step "Arret : .\stop.ps1"

@@ -7,12 +7,17 @@ peuvent ensuite être ajoutés par un administrateur. Construite avec **Tauri v2
 **Rust**, **SQLite**, **React**, **TypeScript**, **Tailwind CSS**, **Lucide** et
 **Recharts**.
 
-Deux modes de déploiement partagent la même logique métier :
+Le déploiement de production est une **application web intranet Windows** :
+le serveur exécute le backend Rust précompilé et nginx ; les postes clients
+ouvrent l'URL dans leur navigateur, sans rien installer.
+
+Le projet conserve également le mode desktop Tauri (développement Windows), qui
+partage la même logique métier :
 
 | Mode | Interface | Backend | Session |
 | --- | --- | --- | --- |
-| **Desktop** | fenêtre Tauri | commandes IPC Tauri | mémoire Rust (mono-utilisateur) |
-| **Web** | navigateur (nginx) | API HTTP `axum` sous `/api` | cookie `HttpOnly` (multi-utilisateurs) |
+| **Web (production)** | navigateur (nginx) | API HTTP `axum` sous `/api` | cookie `HttpOnly` (multi-utilisateurs) |
+| **Desktop (optionnel)** | fenêtre Tauri | commandes IPC Tauri | mémoire Rust (mono-utilisateur) |
 
 ## Fonctionnalités
 
@@ -120,8 +125,9 @@ Deux modes de déploiement partagent la même logique métier :
   limité côté desktop, CSP nginx côté web) et CSP dédiée au serveur de développement.
 - API HTTP : cookie de session `HttpOnly`/`SameSite=Strict`, réponses `no-store`,
   écoute locale derrière nginx, en-têtes de sécurité et fallback SPA fournis.
-- Fichiers de données protégés : dossier `app_data_dir` en `0700`, base et fichiers
-  `-wal`/`-shm` en `0600` sur Unix.
+- Fichiers de données protégés : sous Windows, le dossier `data\` doit rester
+  accessible uniquement au compte Windows qui exécute le backend (droits NTFS
+  restreints).
 
 ## Compte initial
 
@@ -185,16 +191,12 @@ La base `atelierpro.db` est stockée dans le dossier de données applicatives
 │   └── nginx.conf               # Frontend statique + proxy /api + CSP
 ├── outils/                      # Outils Windows prêts à l'emploi (voir outils/LISEZMOI.md)
 │   ├── nginx/                   # nginx 1.30.8 portable (extrait)
-│   ├── nodejs/                  # Node.js 22 LTS portable (extrait)
-│   ├── archives/                # supprimé pour alléger (voir outils/LISEZMOI.md)
-│   ├── installer.ps1/.bat       # installation guidée des outils
+│   ├── nodejs/                  # Node.js 22 LTS portable (extrait, dev uniquement)
+│   ├── archives/                # archives d'installation (voir outils/LISEZMOI.md)
+│   ├── installer.ps1/.bat       # installation des outils de développement
 │   ├── verifier.ps1/.bat        # contrôle de l'environnement
 │   └── environnement.ps1        # PATH pour une session PowerShell
-├── deploy/
-│   ├── nginx.conf               # Variante pour installation système
-│   └── atelierpro.service       # Unité systemd durcie
-├── start.sh / stop.sh           # Démarrage / arrêt Linux
-├── start.ps1 / stop.ps1         # Démarrage / arrêt Windows (PowerShell)
+├── start.ps1 / stop.ps1         # Démarrage / arrêt Windows (production)
 ├── start.bat / stop.bat         # Raccourcis Windows double-cliquables
 ├── package.json
 └── vite.config.ts
@@ -241,15 +243,27 @@ et expédition est horodatée dans `reparation_events` et `audit_logs`.
 
 ## Prérequis
 
-- **Node.js** 20.19+ (ou 22.12+) et npm
-- **Rust** 1.92+ (stable) avec Cargo
-- Dépendances système Tauri v2 pour Linux (WebKitGTK, etc.) :
-  <https://v2.tauri.app/start/prerequisites/>
-- **nginx** (uniquement pour le déploiement web)
+### Serveur de production (Windows)
 
-Sous **Windows**, aucun de ces outils n'est nécessaire au départ : le dossier
-`outils/` fournit nginx et Node.js portables, et `outils/installer.bat` installe
-Rust, les Build Tools C++ (MSVC) et WebView2. Voir `outils/LISEZMOI.md`.
+- **Windows 10/11 ou Windows Server 2016+** (64 bits), réseau intranet.
+- **Visual C++ Redistributable (x64)** : fourni dans `outils\archives\vc_redist.x64.exe`
+  (installation hors ligne).
+- **nginx** portable : fourni dans `outils\nginx\nginx.exe`.
+- **Backend Windows précompilé** : `src-tauri\target\release\atelierpro-server.exe`.
+- **Frontend précompilé** : dossier `dist\`.
+
+Le serveur de production n'a besoin ni de Rust/Cargo, ni de Node.js/npm, ni de
+Visual Studio Build Tools, ni de WebView2. Les postes clients n'installent rien :
+ils utilisent simplement leur navigateur.
+
+### Machine de développement / compilation (Windows)
+
+- **Windows 10/11** (64 bits) et accès Internet pour l'installation des outils.
+- **Node.js** 20.19+ (ou 22.12+) et npm — ou le Node.js portable `outils\nodejs`.
+- **Rust** 1.92+ stable avec Cargo.
+- **Visual Studio Build Tools** (compilateur C++ MSVC + Windows SDK).
+- Les scripts `outils\installer.ps1` et `outils\verifier.ps1` facilitent
+  l'installation et le contrôle de ces outils. Voir `outils/LISEZMOI.md`.
 
 ## Développement
 
@@ -285,106 +299,120 @@ npm run tauri build
 Les binaires et installeurs sont générés dans `src-tauri/target/release/bundle/`.
 Le serveur HTTP est produit dans `src-tauri/target/release/atelierpro-server`.
 
-## Démarrage intranet avec les scripts
+## Déploiement intranet Windows
 
-Les scripts de la racine automatisent tout le cycle : vérification des outils,
-installation contrôlée des dépendances npm (`npm ci --include=dev`), `npm run build`,
-compilation Rust en release, lancement du backend en arrière-plan, génération de la
-configuration nginx et démarrage ou rechargement de nginx.
+### 1. Compiler sur une machine de développement Windows
 
-### Linux (Arch Linux)
-
-```bash
-# Prérequis
-sudo pacman -S --needed nodejs npm rust nginx curl
-
-# Démarrage (port 80 ; sudo est demandé si nécessaire)
-./start.sh
-# Variante sans privilège root : port non privilégié
-ATELIERPRO_HTTP_PORT=8088 ./start.sh
-
-# Arrêt
-./stop.sh
-```
-
-`start.sh` utilise `nginx/nginx.conf` et écrit une copie adaptée dans
-`run/nginx.conf` (port et utilisateur des processus). Les fichiers d'exécution sont :
-
-| Élément | Chemin |
-| --- | --- |
-| Base SQLite | `data/atelierpro.db` |
-| Sauvegardes | `data/backups/` |
-| Journal backend | `logs/backend.log` |
-| Journaux nginx | `logs/nginx-error.log`, `logs/nginx-access.log` |
-| PID | `run/backend.pid`, `run/nginx.pid` |
-
-Si le port 80 est déjà utilisé, choisissez un autre port avec
-`ATELIERPRO_HTTP_PORT`. Si nginx n'est pas installé, le script s'arrête avec la
-commande d'installation à exécuter.
-
-> Lancez `./start.sh` en tant qu'utilisateur normal : le script n'élève les
-> privilèges que pour nginx. Évitez `sudo ./start.sh`, qui ferait tourner le
-> backend et créerait `data/` avec les droits de root.
-
-### Windows (PowerShell)
-
-Le dossier `outils/` contient les outils nécessaires (nginx et Node.js portables,
-installateurs Rust/Build Tools/WebView2). Installation initiale :
+Le paquet de production se prépare sur une machine Windows disposant de Node.js
+et Rust (cette étape n'est jamais nécessaire sur le serveur) :
 
 ```powershell
-# 1. Installer Rust, les Build Tools C++ et WebView2 (UAC pour ces deux derniers)
-.\outils\installer.bat
+cd "C:\chemin\vers\app gestion de stock"
 
-# 2. Vérifier que tout est prêt
-.\outils\verifier.bat
+npm ci --include=dev
+npm run build
 
-# 3. Démarrer l'application (ou double-cliquer sur start.bat)
+cargo build --release --manifest-path src-tauri\Cargo.toml `
+  --features server --bin atelierpro-server
+```
+
+Cette étape produit :
+
+- le frontend compilé dans `dist\` ;
+- le serveur Windows `src-tauri\target\release\atelierpro-server.exe`.
+
+### 2. Copier le paquet sur le serveur Windows
+
+Copiez sur le serveur l'application avec les éléments suivants (idéalement dans
+un dossier court comme `C:\AtelierPro`) :
+
+```text
+C:\AtelierPro\
+├── dist\                                   # frontend compile
+├── src-tauri\target\release\atelierpro-server.exe
+├── nginx\nginx.conf                        # configuration modele
+├── outils\nginx\                           # nginx portable
+├── outils\archives\vc_redist.x64.exe       # si le runtime VC++ manque
+├── start.ps1 / start.bat
+└── stop.ps1 / stop.bat
+```
+
+Aucun outil de compilation (Rust, Cargo, Node.js, npm, Visual Studio Build Tools,
+WebView2) n'est requis sur le serveur.
+
+### 3. Installer le runtime Visual C++ (si nécessaire)
+
+Si le serveur ne dispose pas déjà du Visual C++ Redistributable x64, double-cliquez
+sur `outils\archives\vc_redist.x64.exe` (ou en ligne de commande administrateur) :
+
+```powershell
+.\outils\archives\vc_redist.x64.exe /install /quiet /norestart
+```
+
+Cette installation est hors ligne et ne demande aucun accès Internet.
+
+### 4. Démarrer l'application
+
+```powershell
+.\start.bat
+# ou
 .\start.ps1
-# ou : $env:ATELIERPRO_HTTP_PORT = "8088"; .\start.ps1
 
-# 4. Arrêter (ou double-cliquer sur stop.bat)
+# Variante avec un port explicite
+$env:ATELIERPRO_HTTP_PORT = "8088"
+.\start.ps1
+```
+
+`start.ps1` est le **lanceur de production** :
+
+1. il vérifie la présence du binaire Windows `atelierpro-server.exe`, du frontend
+   `dist\index.html`, de `nginx.exe` et de `nginx\nginx.conf` — sans compiler ;
+2. il démarre le backend en arrière-plan et attend que `/api/health` réponde ;
+3. il génère `run\nginx.conf` (port, chemins absolus, adresse du backend) et
+   démarre ou recharge nginx ;
+4. il affiche l'URL locale (`http://localhost/` ou `http://localhost:8088/`) et
+   les adresses réseau du serveur.
+
+Si le port 80 est demandé sans droits administrateur, le script bascule
+automatiquement sur le port **8088** (nginx sous Windows a besoin des droits
+administrateur pour ouvrir un port inférieur à 1024).
+
+### 5. Arrêter l'application
+
+```powershell
+.\stop.bat
+# ou
 .\stop.ps1
 ```
 
-Les fichiers `start.bat` et `stop.bat` à la racine lancent les scripts PowerShell
-avec la stratégie d'exécution contournée : ils peuvent être double-cliqués sans
-modifier la configuration de Windows.
+Les données (`data\`) et les journaux (`logs\`) sont conservés.
 
-`start.ps1` utilise automatiquement `outils\nodejs` et `outils\nginx\nginx.exe`
-lorsqu'ils existent ; il n'est pas nécessaire de modifier le `PATH` de Windows.
-Pour travailler manuellement dans une session PowerShell :
+### Fichiers d'exécution
+
+| Élément | Chemin |
+| --- | --- |
+| Base SQLite | `data\atelierpro.db` |
+| Sauvegardes | `data\backups\` |
+| Journal backend | `logs\backend.log`, `logs\backend.err.log` |
+| Journaux nginx | `logs\nginx-error.log`, `logs\nginx-access.log` |
+| Configuration nginx générée | `run\nginx.conf` |
+| PID | `run\backend.pid`, `run\nginx.pid` |
+
+### Accès depuis les postes clients
+
+Les postes clients n'installent rien : ils ouvrent dans leur navigateur
+`http://<nom-ou-ip-du-serveur>/` (ou `http://<nom-ou-ip-du-serveur>:8088/`).
+
+Au premier démarrage, autorisez `nginx.exe` dans le pare-feu Windows pour les
+réseaux privés, ou créez la règle en administrateur :
 
 ```powershell
-. .\outils\environnement.ps1
-npm run dev
-cargo run --manifest-path src-tauri\Cargo.toml --features server --bin atelierpro-server
+New-NetFirewallRule -DisplayName "AtelierPro (nginx 8088)" `
+  -Direction Inbound -Protocol TCP -LocalPort 8088 -Action Allow -Profile Private
 ```
 
-Les chemins de données, journaux et PID sont les mêmes que sous Linux (`data\`,
-`logs\`, `run\`). Les détails, tailles, prérequis Internet et dépannage sont dans
-`outils/LISEZMOI.md`.
-
-Points spécifiques à Windows :
-
-- **Port 80** : nginx ne peut l'ouvrir qu'avec des droits administrateur. Si
-  `start.bat` est double-cliqué sans élévation, le script bascule automatiquement
-  sur le port **8088** et affiche l'URL. Pour imposer un port, définissez
-  `ATELIERPRO_HTTP_PORT` et lancez le script en administrateur si le port est
-  inférieur à 1024.
-- **Ne copiez pas `node_modules`** depuis Linux/macOS : les binaires `.bin\tsc.cmd`
-  et `vite.cmd` propres à Windows seraient absents. `start.ps1` détecte ce cas et
-  réinstalle les dépendances avec `npm ci --include=dev`.
-- **Chemin court** : évitez les dossiers très profonds (`Downloads\...\...`) à
-  cause de la limite de 260 caractères de Windows. Préférez par exemple
-  `C:\AtelierPro`.
-- **Pare-feu** : au premier démarrage, Windows peut demander l'autorisation pour
-  `nginx.exe`. Acceptez pour les réseaux privés afin de rendre l'intranet
-  accessible aux autres postes.
-- **Mode desktop** : `npm run tauri build` produit un installateur NSIS dans
-  `src-tauri\target\release\bundle\nsis\` (WiX/MSI peut nécessiter Internet).
-
-> Si le port 80 est déjà utilisé (IIS, service Windows, autre serveur web),
-> utilisez `ATELIERPRO_HTTP_PORT` avec un port libre, par exemple 8088.
+Adaptez le port si nécessaire. Si le port 80 est déjà utilisé (IIS, service
+Windows, autre serveur web), utilisez `ATELIERPRO_HTTP_PORT` avec un port libre.
 
 ### Variables reconnues par les scripts
 
@@ -392,100 +420,40 @@ Points spécifiques à Windows :
 | --- | --- | --- |
 | `ATELIERPRO_HTTP_PORT` | `80` | port d'écoute nginx (intranet) |
 | `ATELIERPRO_BIND` | `127.0.0.1:8080` | adresse d'écoute du backend Rust |
-| `ATELIERPRO_DATA_DIR` | `./data` | dossier de la base et des sauvegardes |
+| `ATELIERPRO_DATA_DIR` | `.\data` | dossier de la base et des sauvegardes |
 | `ATELIERPRO_SECURE_COOKIES` | désactivé | `1` pour ajouter `Secure` au cookie (HTTPS) |
+| `ATELIERPRO_BACKEND_BIN` | `src-tauri\target\release\atelierpro-server.exe` | chemin du binaire serveur Windows |
+| `ATELIERPRO_ADMIN_PASSWORD` | généré aléatoirement | mot de passe initial du compte `admin` (8 caractères minimum) |
 
 > Sans `ATELIERPRO_DATA_DIR`, le serveur autonome utilise
-> `$XDG_DATA_HOME/com.ateliers.gestionmateriel` (ou `~/.local/share/...`) sous Linux
-> et `%APPDATA%\com.ateliers.gestionmateriel` (repli `%LOCALAPPDATA%`) sous Windows.
-> Les scripts `start.sh` / `start.ps1` imposent `./data`.
+> `%APPDATA%\com.ateliers.gestionmateriel` (repli `%LOCALAPPDATA%`) sous Windows.
+> Les scripts `start.ps1` / `stop.ps1` imposent `.\data`.
 
-> Pour un accès distant, placez nginx derrière TLS (reverse proxy d'entreprise ou
-> certificat) et activez `ATELIERPRO_SECURE_COOKIES=1` avant le démarrage.
+> Pour un accès distant hors intranet, placez nginx derrière TLS (reverse proxy
+> d'entreprise ou certificat) et activez `ATELIERPRO_SECURE_COOKIES=1` avant le
+> démarrage.
 
-## Déploiement web (nginx + systemd)
+### Configuration nginx
 
-Le frontend est servi statiquement par nginx ; les appels `/api/...` sont relayés
-vers le binaire `atelierpro-server` qui réutilise exactement les mêmes règles métier
-que la version desktop.
-
-### 1. Préparer les fichiers
-
-```bash
-# Depuis la racine du projet
-npm ci
-npm run build                                  # produit dist/
-cargo build --release --manifest-path src-tauri/Cargo.toml \
-  --features server --bin atelierpro-server
-
-sudo groupadd --system atelierpro 2>/dev/null || true
-sudo useradd --system --gid atelierpro --home-dir /var/lib/atelierpro \
-  --shell /usr/sbin/nologin atelierpro 2>/dev/null || true
-sudo install -d -o atelierpro -g atelierpro -m 0700 /var/lib/atelierpro
-sudo install -d -o root -g root -m 0755 /opt/atelierpro /var/www/atelierpro
-
-sudo install -o root -g root -m 0755 \
-  src-tauri/target/release/atelierpro-server /opt/atelierpro/
-sudo cp -r dist/. /var/www/atelierpro/
-sudo chown -R root:root /var/www/atelierpro
-```
-
-### 2. Service système
-
-```bash
-sudo cp deploy/atelierpro.service /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now atelierpro
-systemctl status atelierpro
-```
-
-Variables d'environnement reconnues :
-
-| Variable | Défaut | Rôle |
-| --- | --- | --- |
-| `ATELIERPRO_DATA_DIR` | `~/.local/share/com.ateliers.gestionmateriel` (ou `/var/lib/atelierpro` via l'unité systemd) | dossier de la base SQLite |
-| `ATELIERPRO_BIND` | `127.0.0.1:8080` | adresse d'écoute de l'API |
-| `ATELIERPRO_SECURE_COOKIES` | désactivé | `1` pour ajouter `Secure` au cookie (HTTPS) |
-
-### 3. nginx
-
-```bash
-sudo cp deploy/nginx.conf /etc/nginx/sites-available/atelierpro
-# Adapter server_name et root si besoin
-sudo ln -s /etc/nginx/sites-available/atelierpro /etc/nginx/sites-enabled/
-sudo nginx -t && sudo systemctl reload nginx
-```
-
-`deploy/nginx.conf` est la variante pour une installation nginx système
-(`sites-available`, service `systemctl`). Le fichier `nginx/nginx.conf` est la
-configuration autonome utilisée par `start.sh` / `start.ps1` : elle possède ses
-propres blocs `events`/`http` et doit être lancée avec la racine du projet comme
-préfixe nginx.
-
-Le site est alors accessible sur `http://<serveur>/`. Pour un accès distant,
-placez nginx derrière TLS (certbot ou proxy d'entreprise) et activez
-`ATELIERPRO_SECURE_COOKIES=1` avant de redémarrer le service.
-
-> La base web est **distincte** de celle du desktop : elle est créée au premier
-> démarrage dans `ATELIERPRO_DATA_DIR`. Le mot de passe du compte initial `admin`
-> provient de `ATELIERPRO_ADMIN_PASSWORD` ou, à défaut, est généré aléatoirement et
-> affiché une seule fois au démarrage. Ce mot de passe temporaire doit être changé à
-> la première connexion.
+Le fichier `nginx\nginx.conf` est la configuration modèle utilisée par
+`start.ps1`. Il sert le dossier `dist\` et relaie `/api/` vers le backend local.
+Au démarrage, le script écrit une copie adaptée dans `run\nginx.conf` avec les
+chemins absolus et le port choisis, sans modifier le fichier modèle.
 
 ## Notes d'exploitation
 
-- Desktop : l'export CSV / Excel est écrit dans le dossier **Téléchargements** (repli :
-  dossier de données applicatif, puis dossier temporaire). Le chemin exact est affiché
-  après l'export et l'opération est journalisée.
-- Web : l'export est renvoyé par l'API avec `Content-Disposition` et téléchargé par le
-  navigateur ; l'opération est journalisée de la même façon.
-- Les sauvegardes SQLite sont conservées dans `data/backups/` (ou
-  `$ATELIERPRO_DATA_DIR/backups/`). Une restauration crée automatiquement une copie de
-  sécurité de l'état courant et invalide toutes les sessions.
+- Les exports CSV / Excel sont renvoyés par l'API web et téléchargés par le
+  navigateur ; l'opération est journalisée.
+- Les sauvegardes SQLite sont conservées dans `data\backups\` (ou
+  `%ATELIERPRO_DATA_DIR%\backups\`). Une restauration crée automatiquement une
+  copie de sécurité de l'état courant et invalide toutes les sessions.
 - Après 5 échecs consécutifs, un compte est verrouillé 15 minutes. Un administrateur
   peut le déverrouiller immédiatement depuis **Administration → Utilisateurs**.
 - La fiche imprimable utilise le CSS `@media print` : seule la fiche est imprimée.
 - Les graphiques et KPI sont calculés côté Rust, jamais côté navigateur.
+- Le mode desktop Tauri reste disponible pour le développement Windows
+  (`npm run tauri dev` / `npm run tauri build`), mais n'est pas nécessaire au
+  déploiement web intranet.
 
 ## API HTTP (mode web)
 
@@ -522,63 +490,61 @@ Les filtres de liste et d'export acceptent `search`, `etat`,
 Les réparations acceptent `search`, `statut`, `priorite`,
 `serviceId` (accès global), `dateFrom` et `dateTo` (période de réception).
 
-## Tests rapides (Arch Linux)
+## Tests rapides (Windows)
 
-```bash
-# 1. Outils et compilation
-sudo pacman -S --needed nodejs npm rust nginx curl
-npm ci
+```powershell
+# 1. Compilation sur la machine de developpement Windows
+npm ci --include=dev
 npm run build
-cargo build --release --manifest-path src-tauri/Cargo.toml \
+cargo build --release --manifest-path src-tauri\Cargo.toml `
   --features server --bin atelierpro-server
 
-# 2. Démarrage (utiliser 8088 si le port 80 est occupé)
-#    Choisir explicitement le mot de passe initial du compte admin :
-export ATELIERPRO_ADMIN_PASSWORD='Admin123!'
-./start.sh
-# ou : ATELIERPRO_HTTP_PORT=8088 ./start.sh
-# Sans cette variable, un mot de passe aléatoire est affiché dans logs/backend.log
+# 2. Demarrage (choisir un mot de passe initial et un port libre)
+$env:ATELIERPRO_ADMIN_PASSWORD = "Admin123!"
+$env:ATELIERPRO_HTTP_PORT = "8088"
+.\start.ps1
+# Sans ATELIERPRO_ADMIN_PASSWORD, un mot de passe aleatoire est affiche dans
+# logs\backend.log au premier demarrage.
 
-# 3. Santé de l'API
-curl -fsS http://localhost/api/health
+# 3. Sante de l'API
+curl.exe -fsS http://localhost:8088/api/health
 
 # 4. Connexion (le compte initial doit changer son mot de passe)
-curl -i -c /tmp/atelierpro.cookies \
-  -H 'Content-Type: application/json' \
-  -d '{"username":"admin","password":"Admin123!"}' \
-  http://localhost/api/login
+curl.exe -i -c "$env:TEMP\atelierpro.cookies" `
+  -H "Content-Type: application/json" `
+  -d '{\"username\":\"admin\",\"password\":\"Admin123!\"}' `
+  http://localhost:8088/api/login
 
 # 5. Changement obligatoire du mot de passe
-curl -i -b /tmp/atelierpro.cookies \
-  -H 'Content-Type: application/json' \
-  -d '{"currentPassword":"Admin123!","newPassword":"Admin456!"}' \
-  http://localhost/api/change-password
+curl.exe -i -b "$env:TEMP\atelierpro.cookies" `
+  -H "Content-Type: application/json" `
+  -d '{\"currentPassword\":\"Admin123!\",\"newPassword\":\"Admin456!\"}' `
+  http://localhost:8088/api/change-password
 
-# 6. Accès aux données après changement
-curl -fsS -b /tmp/atelierpro.cookies http://localhost/api/stats
+# 6. Acces aux donnees apres changement
+curl.exe -fsS -b "$env:TEMP\atelierpro.cookies" http://localhost:8088/api/stats
 
-# 7. Filtre par période (bornes incluses)
-curl -fsS -b /tmp/atelierpro.cookies \
-  'http://localhost/api/equipements?dateFrom=2026-01-01&dateTo=2026-01-31'
+# 7. Filtre par periode (bornes incluses)
+curl.exe -fsS -b "$env:TEMP\atelierpro.cookies" `
+  "http://localhost:8088/api/equipements?dateFrom=2026-01-01&dateTo=2026-01-31"
 
-# 7 bis. Réparations : réception, liste filtrée, export CSV
-curl -fsS -b /tmp/atelierpro.cookies \
-  -H 'Content-Type: application/json' \
-  -d '{"serviceId":1,"numeroReparation":"","provenance":"Service opérations","dateReception":"2026-12-05","panneDeclaree":"Écran noir","nomMateriel":"Module test","quantite":1,"unite":"Unité","technicienResponsable":"Tech","priorite":"NORMALE"}' \
-  http://localhost/api/reparations
-curl -fsS -b /tmp/atelierpro.cookies \
-  'http://localhost/api/reparations?statut=EN_ATTENTE_DIAGNOSTIC&priorite=NORMALE'
-curl -fsS -b /tmp/atelierpro.cookies -o /tmp/reparations.csv \
-  http://localhost/api/reparations/export.csv
+# 7 bis. Reparations : reception, liste filtree, export CSV
+curl.exe -fsS -b "$env:TEMP\atelierpro.cookies" `
+  -H "Content-Type: application/json" `
+  -d '{\"serviceId\":1,\"numeroReparation\":\"\",\"provenance\":\"Service operations\",\"dateReception\":\"2026-12-05\",\"panneDeclaree\":\"Ecran noir\",\"nomMateriel\":\"Module test\",\"quantite\":1,\"unite\":\"Unite\",\"technicienResponsable\":\"Tech\",\"priorite\":\"NORMALE\"}' `
+  http://localhost:8088/api/reparations
+curl.exe -fsS -b "$env:TEMP\atelierpro.cookies" `
+  "http://localhost:8088/api/reparations?statut=EN_ATTENTE_DIAGNOSTIC&priorite=NORMALE"
+curl.exe -fsS -b "$env:TEMP\atelierpro.cookies" -o reparations.csv `
+  http://localhost:8088/api/reparations/export.csv
 
 # 8. Sauvegarde SQLite (ADMIN)
-curl -fsS -b /tmp/atelierpro.cookies -X POST http://localhost/api/backups
+curl.exe -fsS -b "$env:TEMP\atelierpro.cookies" -X POST http://localhost:8088/api/backups
 
-# 9. Arrêt
-./stop.sh
+# 9. Arret
+.\stop.ps1
 ```
 
-En cas de problème, consulter `logs/backend.log` et
-`logs/nginx-error.log`. Le port de l'URL doit être remplacé (`http://localhost:8088`)
-si `ATELIERPRO_HTTP_PORT=8088` a été utilisé.
-# gestion-de-stock-
+En cas de problème, consulter `logs\backend.log`, `logs\backend.err.log` et
+`logs\nginx-error.log`. Remplacez le port par celui utilise (`80` par defaut, ou
+`8088` apres bascule automatique / configuration `ATELIERPRO_HTTP_PORT`).

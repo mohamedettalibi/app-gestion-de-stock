@@ -1,12 +1,11 @@
-# Normalisation des fins de ligne pour un projet utilisable sous Linux et Windows.
-# Les scripts Windows doivent rester en CRLF ; les scripts Unix en LF.
+# Normalisation des fins de ligne pour un projet Windows.
+# Les scripts Windows doivent rester en CRLF.
 * text=auto
 
 *.ps1 text eol=crlf
 *.bat text eol=crlf
 *.cmd text eol=crlf
 
-*.sh text eol=lf
 *.rs text eol=lf
 *.ts text eol=lf
 *.tsx text eol=lf

@@ -216,16 +216,23 @@ if (Test-Path (Join-Path $Root "node_modules")) {
     if ((Test-Path $tscShim) -and (Test-Path $viteShim)) {
         Write-Item "node_modules (outils de build Windows)" $true
     } else {
-        Write-Info "node_modules" "incomplet ou copie depuis un autre systeme - start.ps1 le reinstalle automatiquement"
+        Write-Info "node_modules" "incomplet ou copie depuis un autre systeme - sur la machine de developpement, relancez npm ci --include=dev"
     }
 } else {
-    Write-Info "node_modules" "absent - start.ps1 lancera npm ci --include=dev"
+    Write-Info "node_modules" "absent - sur la machine de developpement, lancez npm ci --include=dev"
+}
+
+$backendRelease = Join-Path $Root "src-tauri\target\release\atelierpro-server.exe"
+if (Test-Path $backendRelease) {
+    Write-Item "backend Windows compile (atelierpro-server.exe)" $true
+} else {
+    Write-Info "backend Windows compile" "absent - compilez-le sous Windows (cargo build --release --features server) avant start.ps1"
 }
 
 if (Test-Path (Join-Path $Root "dist\index.html")) {
     Write-Item "frontend compile (dist\index.html)" $true
 } else {
-    Write-Info "frontend compile" "absent - start.ps1 lancera npm run build"
+    Write-Info "frontend compile" "absent - compilez-le sur la machine de developpement avec npm run build"
 }
 
 # --- Resume ------------------------------------------------------------------

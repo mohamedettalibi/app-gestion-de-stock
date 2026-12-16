@@ -1,8 +1,10 @@
 # Outils Windows — AtelierPro
 
-Ce dossier contient tout ce qui est nécessaire pour installer, compiler et
-lancer l'application sur **Windows 10/11**, sans dépendre de logiciels déjà
-présents sur la machine.
+Ce dossier contient les outils Windows pour compiler l'application sur une
+**machine de développement** et pour lancer le serveur web de production :
+nginx, Node.js portable, Rust, Build Tools C++ et WebView2. Le serveur de
+production n'a besoin ni de Rust, ni de Node.js, ni des Build Tools : seuls
+`nginx`, `atelierpro-server.exe`, `dist\` et le VC++ Redistributable sont requis.
 
 ## Contenu
 
@@ -20,7 +22,9 @@ présents sur la machine.
 
 Les dossiers `nginx/` et `nodejs/` sont **prêts à l'emploi** : aucune
 installation ni droit administrateur n'est nécessaire pour ces deux outils.
-`start.ps1` les détecte automatiquement.
+`start.ps1` utilise automatiquement `nginx/` pour le serveur de production ;
+`nodejs/` sert uniquement à la compilation du frontend sur la machine de
+développement.
 
 ## Installation rapide
 
@@ -54,30 +58,30 @@ Options utiles :
 
 ## Ce qui nécessite Internet ou les droits administrateur
 
-> Les archives d'installation (`outils\archives`) ont été supprimées pour
-> réduire la taille du projet. Les outils déjà extraits (`outils\nodejs`,
-> `outils\nginx`) et Rust déjà installé continuent de fonctionner. Sur une
-> machine neuve, `installer.ps1` ne peut plus installer Rust, les Build Tools
-> ou WebView2 : re-téléchargez ces fichiers depuis les sites officiels (voir
-> « Sécurité ») ou restaurez `outils\archives` avant de lancer l'installation.
+Les archives sont présentes dans `outils\archives` (empreintes SHA-256 dans
+`outils\checksums.sha256`). Elles servent à préparer la **machine de
+développement Windows** ; le serveur de production n'a besoin que de nginx, du
+frontend `dist\`, du binaire `atelierpro-server.exe` et du VC++ Redistributable.
 
 | Étape | Internet | Administrateur | Taille approximative |
 | --- | --- | --- | --- |
-| nginx + Node.js | non (outils extraits fournis) | non | ~110 Mo |
-| Rust (rustup) | oui | non (profil utilisateur) | ~300 Mo à 1 Go |
-| Visual Studio Build Tools | oui | **oui** (UAC) | 3 à 7 Go |
-| Visual C++ Redistributable | non (fourni) | **oui** (UAC) | ~25 Mo |
-| WebView2 Runtime | oui | **oui** (UAC) | ~150 Mo |
+| nginx + Node.js | non (archives ZIP fournies) | non | ~110 Mo |
+| Rust (rustup) | oui (télécharge la toolchain) | non (profil utilisateur) | ~300 Mo à 1 Go |
+| Visual Studio Build Tools | oui (bootstrapper en ligne) | **oui** (UAC) | 3 à 7 Go |
+| Visual C++ Redistributable | non (installateur autonome fourni) | **oui** (UAC) | ~25 Mo |
+| WebView2 Runtime | oui (bootstrapper Evergreen) | **oui** (UAC) | ~150 Mo |
 
-> Sur une machine **totalement hors ligne**, préparez les éléments sur une
-> machine connectée :
-> - Rust : copiez le dossier `%USERPROFILE%\.cargo` et `%USERPROFILE%\.rustup`
->   d'une machine déjà installée (même version de Windows), ou utilisez
->   `rustup toolchain install stable-x86_64-pc-windows-msvc` en ligne.
+> Sur une machine **totalement hors ligne** destinée à compiler, préparez les
+> éléments sur une machine connectée :
+> - Rust : copiez les dossiers `%USERPROFILE%\.cargo` et `%USERPROFILE%\.rustup`
+>   d'une machine Windows déjà installée (même architecture et version de
+>   toolchain), ou préparez un miroir local hors ligne.
 > - Build Tools : créez une disposition hors ligne avec
 >   `vs_buildtools.exe --layout C:\vs-layout --lang fr-FR`
->   puis installez avec `--add Microsoft.VisualStudio.Workload.VCTools`.
-> - WebView2 : utilisez le programme d'installation *Evergreen Standalone*.
+>   puis installez depuis ce dossier avec `--add Microsoft.VisualStudio.Workload.VCTools`.
+> - WebView2 : utilisez le programme d'installation *Evergreen Standalone*
+>   (uniquement nécessaire pour le mode desktop Tauri).
+> - Pour le serveur web de production, ces trois éléments ne sont pas requis.
 
 ## Vérification
 
@@ -89,27 +93,42 @@ Le script contrôle : nginx, Node.js, npm, cargo, rustc, le compilateur C++
 MSVC, le runtime Visual C++, WebView2, ainsi que la présence du projet et de
 ses dépendances. Il retourne un code 0 lorsque tout est prêt.
 
-## Démarrage de l'application
+## Démarrage de l'application (production)
+
+Le paquet de production se compile sur une machine de développement Windows :
+
+```powershell
+npm ci --include=dev
+npm run build
+cargo build --release --manifest-path src-tauri\Cargo.toml `
+  --features server --bin atelierpro-server
+```
+
+Copiez ensuite sur le serveur `dist\`,
+`src-tauri\target\release\atelierpro-server.exe`, `nginx\nginx.conf`,
+`outils\nginx\`, `start.ps1`, `start.bat`, `stop.ps1`, `stop.bat` (et
+`outils\archives\vc_redist.x64.exe` si le runtime VC++ manque).
 
 ```powershell
 cd "C:\chemin\vers\app gestion de stock"
 .\start.ps1
 ```
 
-`start.ps1` :
+`start.ps1` est le **lanceur de production** : il ne compile rien et n'exige ni
+Rust/Cargo ni Node.js/npm. Il :
 
-1. ajoute `outils\nodejs` et `%USERPROFILE%\.cargo\bin` au `PATH` si nécessaire
-   et utilise directement `outils\nginx\nginx.exe` ;
-2. vérifie la version de Node.js (20.19+ requis par Vite 7) ;
-3. contrôle la présence réelle de `tsc.cmd`/`vite.cmd` ; si `node_modules` est
-   absent, incomplet ou copié depuis un autre système, il est supprimé puis
-   réinstallé avec `npm ci --include=dev` ;
-4. compile le frontend (`npm run build`) ;
-5. compile le serveur Rust (`cargo build --release --features server`) ;
-6. démarre le backend puis nginx, et affiche l'URL intranet. Si le port 80 est
-   demandé sans droits administrateur, le script bascule automatiquement sur 8088.
+1. vérifie la présence du binaire Windows `atelierpro-server.exe`, du frontend
+   `dist\index.html`, de `outils\nginx\nginx.exe` et de `nginx\nginx.conf` ;
+2. démarre le backend Rust en arrière-plan et attend `/api/health` ;
+3. génère `run\nginx.conf` (port, chemins absolus, adresse du backend) puis
+   démarre ou recharge nginx ;
+4. affiche l'URL locale et les adresses réseau intranet. Si le port 80 est
+   demandé sans droits administrateur, le script bascule automatiquement sur
+   8088.
 
-Arrêt :
+`outils\verifier.ps1` vérifie l'environnement de **développement** (Rust, Node.js,
+Build Tools, WebView2, etc.) ; il n'est pas nécessaire sur le serveur de
+production. Arrêt de l'application :
 
 ```powershell
 .\stop.ps1
@@ -147,9 +166,11 @@ Sans le point initial, le `PATH` ne serait modifié que dans un processus enfant
 | « L'exécution de scripts est désactivée » | Utilisez `installer.bat` / `verifier.bat`, ou lancez `powershell -ExecutionPolicy Bypass -File .\outils\installer.ps1`. |
 | Windows bloque un `.exe` (SmartScreen) | Fichiers issus des sites officiels ; cliquez sur *Informations complémentaires* → *Exécuter quand même*. `installer.ps1` appelle `Unblock-File`. |
 | `cargo` introuvable après installation | Fermez et rouvrez PowerShell, ou exécutez `. .\outils\environnement.ps1`. |
-| `link.exe` introuvable pendant `cargo build` | Les Build Tools C++ ne sont pas installés : relancez `installer.bat` en acceptant l'UAC, ou installez la charge *Développement Desktop en C++*. |
-| `'tsc' n'est pas reconnu...` | `node_modules` incomplet ou copié depuis Linux/macOS. Supprimez-le et relancez `start.bat` : il réinstalle avec `npm ci --include=dev`. |
+| `link.exe` introuvable pendant `cargo build` | Les Build Tools C++ ne sont pas installés sur la machine de développement : relancez `outils\installer.bat` en acceptant l'UAC, ou installez la charge *Développement Desktop en C++*. |
+| `'tsc' n'est pas reconnu...` | Sur la machine de développement, `node_modules` est incomplet ou copié depuis Linux/macOS. Supprimez-le puis relancez `npm ci --include=dev` et `npm run build`. |
 | `vite` refuse de démarrer / version de Node | Vite 7 exige Node.js 20.19+. Utilisez le Node.js fourni dans `outils\nodejs` (22 LTS). |
+| `start.ps1` : binaire serveur Windows introuvable ou non PE | Compilez `atelierpro-server.exe` sous Windows sur la machine de développement (`cargo build --release --features server --bin atelierpro-server`) puis copiez `src-tauri\target\release\atelierpro-server.exe` sur le serveur. |
+| `start.ps1` : frontend compilé introuvable (`dist\index.html`) | Exécutez `npm run build` sur la machine de développement puis copiez le dossier `dist\` sur le serveur. |
 | Port 80 occupé ou accès refusé pour nginx | Lancez `start.bat` en administrateur, ou utilisez un port >= 1024 (bascule automatique sur 8088 si la session n'est pas élevée). |
 | nginx ne démarre pas | Consultez `logs\nginx-error.log` ; vérifiez que le port choisi est libre (`netstat -ano | findstr :80`) et que `nginx.exe` est autorisé par le pare-feu. |
 | Chemin trop long (`ENAMETOOLONG`, `MAX_PATH`) | Placez le projet dans un dossier court, par exemple `C:\AtelierPro`, et évitez d'imbriquer plusieurs copies dans `Downloads`. |
@@ -158,10 +179,9 @@ Sans le point initial, le `PATH` ne serait modifié que dans un processus enfant
 
 ## Sécurité
 
-- Les archives provenaient des sites officiels : nginx.org, nodejs.org,
-  static.rust-lang.org, aka.ms (Microsoft). Elles ont été supprimées pour
-  alléger le projet ; les empreintes ci-dessous restent valables si vous les
-  restaurez.
+- Les archives proviennent des sites officiels : nginx.org, nodejs.org,
+  static.rust-lang.org, aka.ms (Microsoft). Leurs empreintes sont dans
+  `outils\checksums.sha256`.
 - Vérifiez les empreintes avec :
 
 ```powershell

@@ -279,5 +279,5 @@ if (Test-Path $Verifier) {
     exit $LASTEXITCODE
 }
 
-Write-Step "Installation terminee. Lancez .\start.ps1 pour demarrer l'application."
+Write-Step "Installation terminee. Compilez l'application sur cette machine (npm ci --include=dev; npm run build; cargo build --release --manifest-path src-tauri\Cargo.toml --features server --bin atelierpro-server), puis lancez .\start.ps1."
 exit 0
