@@ -1,0 +1,162 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    @apply bg-[#f5f6f8] text-ink-900 font-sans;
+    min-height: 100vh;
+  }
+
+  ::selection {
+    @apply bg-brand-200 text-ink-950;
+  }
+
+  input[type="date"]::-webkit-calendar-picker-indicator {
+    cursor: pointer;
+    opacity: 0.55;
+  }
+}
+
+@layer components {
+  .card {
+    @apply rounded-2xl border border-ink-100/90 bg-white shadow-card;
+  }
+
+  .input-base {
+    @apply w-full rounded-xl border border-ink-200 bg-white px-3.5 py-2.5 text-sm text-ink-900
+      shadow-sm outline-none transition placeholder:text-ink-400
+      focus:border-brand-400 focus:ring-4 focus:ring-brand-500/10
+      disabled:cursor-not-allowed disabled:bg-ink-50 disabled:text-ink-500;
+  }
+
+  .select-base {
+    @apply input-base appearance-none bg-[length:16px] bg-[right_12px_center] bg-no-repeat pr-10;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' viewBox='0 0 24 24' stroke='%2368778d' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  }
+
+  .textarea-base {
+    @apply input-base min-h-[96px] resize-y;
+  }
+}
+
+/* Fine scrollbars for the desktop shell */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #c3cad5 transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: #c3cad5;
+  border: 2px solid transparent;
+  border-radius: 9999px;
+  background-clip: content-box;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: #98a3b3;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+/* Recharts resets */
+.recharts-wrapper,
+.recharts-surface {
+  outline: none;
+}
+
+.recharts-default-tooltip {
+  border-radius: 12px !important;
+}
+
+/* Dedicated print layout for the equipment summary sheet */
+@media print {
+  @page {
+    size: A4;
+    margin: 14mm;
+  }
+
+  html,
+  body {
+    height: auto !important;
+    overflow: visible !important;
+    background: #fff !important;
+  }
+
+  /* L'application est rendue dans #root, la fiche imprimable dans un portail
+     attaché à <body>. On retire donc l'interface de la mise en page imprimée. */
+  #root {
+    display: none !important;
+  }
+
+  body * {
+    visibility: hidden !important;
+  }
+
+  #print-fiche,
+  #print-fiche * {
+    visibility: visible !important;
+  }
+
+  #print-fiche {
+    position: static !important;
+    width: 100% !important;
+    max-width: none !important;
+    max-height: none !important;
+    overflow: visible !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: none !important;
+    box-shadow: none !important;
+    border-radius: 0 !important;
+    background: #fff !important;
+  }
+
+  [data-modal-overlay] {
+    position: static !important;
+    overflow: visible !important;
+    padding: 0 !important;
+    background: #fff !important;
+    backdrop-filter: none !important;
+  }
+
+  [data-modal-panel] {
+    max-height: none !important;
+    overflow: visible !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+  }
+
+  [data-modal-header],
+  [data-modal-footer] {
+    display: none !important;
+  }
+
+  [data-modal-body] {
+    overflow: visible !important;
+    padding: 0 !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-break-avoid {
+    break-inside: avoid;
+  }
+}

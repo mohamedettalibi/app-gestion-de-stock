@@ -1,0 +1,25 @@
+# Normalisation des fins de ligne pour un projet utilisable sous Linux et Windows.
+# Les scripts Windows doivent rester en CRLF ; les scripts Unix en LF.
+* text=auto
+
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+*.sh text eol=lf
+*.rs text eol=lf
+*.ts text eol=lf
+*.tsx text eol=lf
+*.json text eol=lf
+*.conf text eol=lf
+*.css text eol=lf
+*.html text eol=lf
+*.md text eol=lf
+
+*.zip binary
+*.png binary
+*.ico binary
+*.icns binary
+*.exe binary
+*.db binary
+*.dll binary

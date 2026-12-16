@@ -1,0 +1,46 @@
+[package]
+name = "gestion-materiel-ateliers"
+version = "1.0.0"
+description = "Gestion de materiel et maintenance par atelier"
+authors = ["AtelierPro"]
+edition = "2021"
+rust-version = "1.92"
+
+[lib]
+name = "gestion_materiel_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "gestion-materiel-ateliers"
+path = "src/main.rs"
+
+[[bin]]
+name = "atelierpro-server"
+path = "src/bin/atelierpro-server.rs"
+required-features = ["server"]
+
+[features]
+default = []
+server = ["dep:axum", "dep:tokio"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.41", features = ["bundled", "backup"] }
+rust_xlsxwriter = "0.100"
+argon2 = "0.5"
+rand_core = { version = "0.6", features = ["getrandom"] }
+chrono = "0.4"
+axum = { version = "0.8", optional = true }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "time"], optional = true }
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

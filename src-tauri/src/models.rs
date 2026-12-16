@@ -1,0 +1,510 @@
+use serde::{Deserialize, Serialize};
+
+/// Rôle applicatif. Les valeurs sérialisées correspondent exactement à la base.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum Role {
+    Admin,
+    Manager,
+    User,
+    Dashboard,
+}
+
+impl Role {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Role::Admin => "ADMIN",
+            Role::Manager => "MANAGER",
+            Role::User => "USER",
+            Role::Dashboard => "DASHBOARD",
+        }
+    }
+
+    pub fn from_db(value: &str) -> Option<Self> {
+        match value {
+            "ADMIN" => Some(Role::Admin),
+            "MANAGER" => Some(Role::Manager),
+            "USER" => Some(Role::User),
+            "DASHBOARD" => Some(Role::Dashboard),
+            _ => None,
+        }
+    }
+
+    /// Accès complet : comptes, ateliers, sauvegardes et journal d'audit.
+    pub fn is_admin(self) -> bool {
+        matches!(self, Role::Admin)
+    }
+
+    /// Les rôles globaux consultent tous les ateliers ; seul `USER` est
+    /// cloisonné à son atelier de rattachement.
+    pub fn has_global_scope(self) -> bool {
+        !matches!(self, Role::User)
+    }
+
+    /// Un compte de consultation ne peut effectuer aucune écriture métier.
+    pub fn can_write(self) -> bool {
+        !matches!(self, Role::Dashboard)
+    }
+
+    /// Droits de supervision : modification du matériel.
+    pub fn can_validate(self) -> bool {
+        matches!(self, Role::Admin | Role::Manager)
+    }
+
+    /// Suppression définitive de données : réservée aux administrateurs.
+    pub fn can_delete(self) -> bool {
+        matches!(self, Role::Admin)
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Service {
+    pub id: i64,
+    pub nom: String,
+    pub description: String,
+    /// L'atelier gère-t-il le stock de matériel ?
+    pub gestion_stock: bool,
+    /// L'atelier traite-t-il des dossiers de réparation ?
+    pub gestion_reparation: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateServicePayload {
+    pub nom: String,
+    pub description: String,
+    pub gestion_stock: bool,
+    pub gestion_reparation: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuthUser {
+    pub id: i64,
+    pub username: String,
+    pub nom_complet: String,
+    pub role: Role,
+    pub service_id: Option<i64>,
+    pub service_nom: Option<String>,
+    /// Capacités de l'atelier de rattachement (`None` pour un admin global).
+    pub service_gestion_stock: Option<bool>,
+    pub service_gestion_reparation: Option<bool>,
+    pub actif: bool,
+    pub created_at: String,
+    /// Vrai lorsqu'un administrateur a défini un mot de passe temporaire ou
+    /// lorsque le compte initial n'a pas encore été sécurisé.
+    pub must_change_password: bool,
+    /// Nombre d'échecs consécutifs depuis la dernière connexion réussie.
+    pub failed_login_attempts: i64,
+    /// Date ISO de fin de verrouillage, `None` si le compte n'est pas bloqué.
+    pub locked_until: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Equipement {
+    pub id: i64,
+    pub service_id: i64,
+    pub service_nom: String,
+    pub numero_reparation: String,
+    pub reference: String,
+    pub nom_materiel: String,
+    pub marque: String,
+    pub modele: String,
+    pub numero_serie: String,
+    pub quantite: i64,
+    pub unite: String,
+    pub etat_materiel: String,
+    pub date_entree: String,
+    pub date_sortie: Option<String>,
+    pub technicien_responsable: String,
+    pub observation: Option<String>,
+    pub created_by: Option<i64>,
+    pub created_by_nom: Option<String>,
+    pub updated_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EquipementFilters {
+    pub search: Option<String>,
+    pub etat: Option<String>,
+    pub service_id: Option<i64>,
+    /// Période sur la date d'entrée (format AAAA-MM-JJ, bornes incluses).
+    pub date_from: Option<String>,
+    pub date_to: Option<String>,
+}
+
+impl Default for EquipementFilters {
+    fn default() -> Self {
+        Self {
+            search: None,
+            etat: None,
+            service_id: None,
+            date_from: None,
+            date_to: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EquipementPayload {
+    /// Renseigné uniquement en modification.
+    pub id: Option<i64>,
+    pub service_id: i64,
+    pub numero_reparation: String,
+    pub reference: String,
+    pub nom_materiel: String,
+    pub marque: String,
+    pub modele: String,
+    pub numero_serie: String,
+    pub quantite: i64,
+    pub unite: String,
+    pub etat_materiel: String,
+    pub date_entree: String,
+    pub date_sortie: Option<String>,
+    pub technicien_responsable: String,
+    pub observation: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InterventionPayload {
+    pub id: i64,
+    pub etat_materiel: String,
+    pub date_sortie: Option<String>,
+    pub technicien_responsable: String,
+    pub observation: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EtatRepartition {
+    pub etat: String,
+    pub count: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServiceStats {
+    pub service_id: i64,
+    pub nom: String,
+    pub description: String,
+    pub total: i64,
+    pub quantite_totale: i64,
+    pub fonctionnels: i64,
+    pub en_panne: i64,
+    pub en_reparation: i64,
+    pub en_attente: i64,
+    pub reformes: i64,
+    pub par_etat: Vec<EtatRepartition>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GlobalStats {
+    pub total: i64,
+    pub quantite_totale: i64,
+    pub fonctionnels: i64,
+    pub en_panne: i64,
+    pub en_reparation: i64,
+    pub en_attente: i64,
+    pub reformes: i64,
+    pub par_etat: Vec<EtatRepartition>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DashboardStats {
+    pub services: Vec<ServiceStats>,
+    pub global: GlobalStats,
+    pub derniers: Vec<Equipement>,
+    pub reparations: ReparationStats,
+}
+
+/* -------------------------------------------------------------------------- */
+/*                          Réparations (flux dédié)                          */
+/* -------------------------------------------------------------------------- */
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Reparation {
+    pub id: i64,
+    pub service_id: i64,
+    pub service_nom: String,
+    pub equipement_id: Option<i64>,
+    pub equipement_numero: Option<String>,
+    pub equipement_nom: Option<String>,
+    pub numero_reparation: String,
+    pub provenance: String,
+    pub date_reception: String,
+    pub panne_declaree: String,
+    pub nom_materiel: String,
+    pub marque: String,
+    pub modele: String,
+    pub numero_serie: String,
+    pub quantite: i64,
+    pub unite: String,
+    pub statut_reparation: String,
+    pub diagnostic_technicien: Option<String>,
+    pub travaux_effectues: Option<String>,
+    pub pieces_remplacees: Option<String>,
+    pub technicien_responsable: String,
+    pub priorite: String,
+    pub date_fin_reparation: Option<String>,
+    pub date_sortie: Option<String>,
+    pub destinataire_retour: Option<String>,
+    pub bon_sortie: Option<String>,
+    pub created_by: Option<i64>,
+    pub created_by_nom: Option<String>,
+    pub created_at: String,
+    pub updated_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReparationFilters {
+    pub search: Option<String>,
+    pub statut: Option<String>,
+    pub priorite: Option<String>,
+    pub service_id: Option<i64>,
+    /// Période sur la date de réception (AAAA-MM-JJ, bornes incluses).
+    pub date_from: Option<String>,
+    pub date_to: Option<String>,
+}
+
+impl Default for ReparationFilters {
+    fn default() -> Self {
+        Self {
+            search: None,
+            statut: None,
+            priorite: None,
+            service_id: None,
+            date_from: None,
+            date_to: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReparationPayload {
+    pub id: Option<i64>,
+    pub service_id: i64,
+    /// Lien facultatif vers un équipement du stock du même atelier.
+    pub equipement_id: Option<i64>,
+    /// Vide => numéro auto-généré pour l'atelier.
+    pub numero_reparation: Option<String>,
+    pub provenance: String,
+    pub date_reception: String,
+    pub panne_declaree: String,
+    pub nom_materiel: String,
+    pub marque: String,
+    pub modele: String,
+    pub numero_serie: String,
+    pub quantite: i64,
+    pub unite: String,
+    pub technicien_responsable: String,
+    pub priorite: String,
+    pub diagnostic_technicien: Option<String>,
+    pub travaux_effectues: Option<String>,
+    pub pieces_remplacees: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReparationStatutPayload {
+    pub id: i64,
+    pub statut: String,
+    pub diagnostic_technicien: Option<String>,
+    pub travaux_effectues: Option<String>,
+    pub pieces_remplacees: Option<String>,
+    pub date_fin_reparation: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReparationExpeditionPayload {
+    pub id: i64,
+    pub date_sortie: String,
+    pub destinataire_retour: Option<String>,
+    pub bon_sortie: String,
+    pub date_fin_reparation: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReparationEvent {
+    pub id: i64,
+    pub reparation_id: i64,
+    pub user_id: Option<i64>,
+    pub username: Option<String>,
+    pub action: String,
+    pub ancien_statut: Option<String>,
+    pub nouveau_statut: Option<String>,
+    pub details: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReparationDetail {
+    pub reparation: Reparation,
+    pub events: Vec<ReparationEvent>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReparationStatutRepartition {
+    pub statut: String,
+    pub count: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReparationServiceStats {
+    pub service_id: i64,
+    pub nom: String,
+    pub total: i64,
+    pub en_attente_diagnostic: i64,
+    pub en_cours_reparation: i64,
+    pub en_attente_pieces: i64,
+    pub repare: i64,
+    pub irreparable: i64,
+    pub expedie: i64,
+    pub urgentes: i64,
+    pub pretes_expedition: i64,
+    pub taux_reparation: f64,
+    pub delai_moyen_jours: f64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReparationStats {
+    pub total: i64,
+    pub en_attente_diagnostic: i64,
+    pub en_cours_reparation: i64,
+    pub en_attente_pieces: i64,
+    pub repare: i64,
+    pub irreparable: i64,
+    pub expedie: i64,
+    pub urgentes: i64,
+    pub pretes_expedition: i64,
+    pub taux_reparation: f64,
+    pub delai_moyen_jours: f64,
+    pub par_statut: Vec<ReparationStatutRepartition>,
+    pub services: Vec<ReparationServiceStats>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateUserPayload {
+    pub username: String,
+    pub nom_complet: String,
+    pub password: String,
+    pub role: Role,
+    pub service_id: Option<i64>,
+    #[serde(default = "default_true")]
+    pub actif: bool,
+    /// Par défaut, le titulaire doit changer son mot de passe à la première
+    /// connexion. L'administrateur peut désactiver cette contrainte.
+    #[serde(default = "default_true")]
+    pub must_change_password: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateUserPayload {
+    pub id: i64,
+    pub username: String,
+    pub nom_complet: String,
+    pub role: Role,
+    pub service_id: Option<i64>,
+    pub actif: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResetPasswordPayload {
+    pub id: i64,
+    pub password: String,
+    /// Par défaut, le titulaire devra changer ce mot de passe à sa prochaine
+    /// connexion. L'administrateur peut autoriser une connexion immédiate.
+    #[serde(default = "default_true")]
+    pub must_change_password: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetUserActifPayload {
+    pub id: i64,
+    pub actif: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangePasswordPayload {
+    pub current_password: String,
+    pub new_password: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuditLog {
+    pub id: i64,
+    pub user_id: Option<i64>,
+    pub username: Option<String>,
+    pub action: String,
+    pub equipement_id: Option<i64>,
+    pub reparation_id: Option<i64>,
+    pub details: Option<String>,
+    pub timestamp: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuditFilters {
+    pub search: Option<String>,
+    pub action: Option<String>,
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
+}
+
+impl Default for AuditFilters {
+    fn default() -> Self {
+        Self {
+            search: None,
+            action: None,
+            limit: None,
+            offset: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuditPage {
+    pub logs: Vec<AuditLog>,
+    pub total: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportResult {
+    pub path: String,
+    pub count: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupInfo {
+    pub filename: String,
+    pub size_bytes: u64,
+    pub created_at: String,
+}

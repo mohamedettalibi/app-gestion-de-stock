@@ -1,0 +1,25 @@
+# Dépendances
+node_modules/
+src-tauri/target/
+
+# Build
+dist/
+src-tauri/gen/
+
+# Base de données locale
+*.db
+*.db-shm
+*.db-wal
+
+# Données et exécution locales (start.sh / start.ps1)
+data/
+logs/
+run/
+
+# Environnement / éditeurs
+.env
+.env.*
+.DS_Store
+.vscode/
+.idea/
+*.log

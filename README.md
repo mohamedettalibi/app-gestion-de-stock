@@ -1,8 +1,11 @@
 # AtelierPro — Gestion de matériel & maintenance
 
-Application de gestion de matériel et de maintenance pour trois ateliers :
-**Radar**, **Radio** et **Informatique**. Construite avec **Tauri v2**, **Rust**,
-**SQLite**, **React**, **TypeScript**, **Tailwind CSS**, **Lucide** et **Recharts**.
+Application de gestion de matériel et de maintenance pour des ateliers
+paramétrables : **stock**, **réparation** ou **les deux**. Trois ateliers initiaux
+(**Radar**, **Radio**, **Informatique**) sont créés au premier lancement ; d'autres
+peuvent ensuite être ajoutés par un administrateur. Construite avec **Tauri v2**,
+**Rust**, **SQLite**, **React**, **TypeScript**, **Tailwind CSS**, **Lucide** et
+**Recharts**.
 
 Deux modes de déploiement partagent la même logique métier :
 
@@ -17,14 +20,16 @@ Deux modes de déploiement partagent la même logique métier :
 - Tableau de bord adapté au rôle (KPI, graphiques, derniers équipements).
 - Consultation du matériel de **son atelier uniquement**.
 - Recherche multi-critères (n° réparation, référence, n° série, nom, technicien).
-- Filtres par état, validation, atelier (selon le rôle) et **période de date
+- Filtres par état, atelier (selon le rôle) et **période de date
   d'entrée** (bornes incluses, format `AAAA-MM-JJ`).
 - Fiche récapitulative imprimable (format A4).
 - Export **CSV** et **Excel (.xlsx)** respectant automatiquement le périmètre et les
   filtres actifs (période comprise).
 - **Suivi des réparations** de son atelier : réception, diagnostic, intervention,
   test, clôture et expédition/retour au service émetteur.
-- Filtres réparations par **statut**, **priorité**, **validation**, atelier (ADMIN) et
+- **Rappel à l'ouverture de session** : notification listant les réparations
+  **urgentes** et **critiques** encore en cours dans le périmètre de l'utilisateur.
+- Filtres réparations par **statut**, **priorité**, atelier (ADMIN) et
   **période de réception** ; recherche multi-critères et fiche de réparation
   imprimable (Réception / Bon de réparation / Bon de retour).
 - Export **CSV réparations** (séparateur `;`, BOM UTF-8 pour Excel).
@@ -34,29 +39,47 @@ Deux modes de déploiement partagent la même logique métier :
 
 ### Utilisateur (`USER`)
 - Accès strictement cloisonné à son atelier.
+- **Ajout de matériel** dans son propre atelier (l'atelier doit gérer le stock).
 - Mise à jour des **seuls champs d'intervention** :
   `etat_materiel`, `date_sortie`, `technicien_responsable`, `observation`.
-- Aucune création, suppression ni changement de validation.
+- Aucune suppression.
 - **Réparations** : réception d'un matériel, mise à jour du diagnostic, des travaux,
   des pièces et du **statut** (transitions autorisées uniquement). L'**expédition**
-  n'est possible qu'après validation administrateur et avec `date_sortie` +
-  `bon_sortie`. La **suppression** d'un dossier reste réservée à l'ADMIN.
+  n'est possible qu'avec `date_sortie` + `bon_sortie`. La **suppression** d'un
+  dossier reste réservée à l'ADMIN.
+
+### Manager (`MANAGER`)
+- **Accès global** à tous les ateliers, sans administration du logiciel.
+- CRUD métier du matériel (création, modification, mise à jour terrain) dans
+  n'importe quel atelier ; **pas de suppression définitive**.
+- **Réparations** : réception, diagnostic, travaux, statut et expédition dans tous
+  les ateliers.
+- Aucun accès aux comptes, ateliers, sauvegardes ou journal d'audit.
+
+### Consultation (`DASHBOARD`)
+- **Lecture seule globale** : tableau de bord, statistiques, matériel et réparations
+  de tous les ateliers.
+- Toutes les écritures sont **refusées côté serveur** (création, modification,
+  suppression, exports de sauvegarde).
+- Aucun accès à l'administration ni aux comptes.
 
 ### Administrateur (`ADMIN`)
-- Vue globale des trois ateliers et filtre par atelier.
+- Vue globale de tous les ateliers et filtre par atelier.
 - CRUD complet du matériel (création, modification, suppression).
-- **Réparations** : vue globale des trois ateliers, filtre par atelier,
-  **validation / rejet** de la clôture, supervision des expéditions et suppression
-  d'un dossier avec tout son historique.
+- **Création d'ateliers** avec choix de l'activité : gestion de stock, réparation ou
+  les deux. Les modules accessibles aux utilisateurs de l'atelier en découlent.
+- **Réparations** : vue globale de tous les ateliers, filtre par atelier,
+  supervision des expéditions et suppression d'un dossier avec tout son historique.
 - **Détection des doublons** : un n° de réparation est unique dans son atelier et
   un n° de série est unique tous ateliers confondus (comparaison insensible à la
   casse). La création/modification est refusée avec un message explicite.
-- Circuit de validation : `En attente`, `Validé`, `Rejeté`.
 - Gestion des comptes : création, modification, activation/désactivation,
   **changement du mot de passe d'un utilisateur** (avec option « changement
   obligatoire à la prochaine connexion »), affectation à un atelier, rôle.
 - **Déverrouillage manuel** d'un compte bloqué après 5 échecs de connexion.
-- Journal d'audit complet et paginé.
+- Journal d'audit complet et paginé : chaque ligne indique l'utilisateur, son
+  **identifiant de compte**, l'action, le détail et l'élément concerné (matériel,
+  réparation, atelier…).
 - **Sauvegarde / restauration SQLite** : création de copies cohérentes,
   téléchargement, restauration avec copie de sécurité automatique et suppression.
 
@@ -74,8 +97,11 @@ Deux modes de déploiement partagent la même logique métier :
 - Le rôle, l'atelier et l'état du compte sont **rechargés depuis SQLite à chaque
   commande** : le frontend ne fournit jamais son rôle ni son périmètre.
 - Toutes les commandes Tauri et routes HTTP vérifient la session ; les commandes
-  d'administration vérifient explicitement le rôle `ADMIN`.
-- Cloisonnement des requêtes par `service_id` pour les comptes `USER`.
+  d'administration vérifient explicitement le rôle `ADMIN`, les écritures métier
+  exigent un rôle autorisé (`ADMIN`, `MANAGER` ou `USER` selon l'atelier) et le
+  compte `DASHBOARD` est limité à la lecture.
+- Cloisonnement des requêtes par `service_id` pour les comptes `USER` ; les rôles
+  `ADMIN`, `MANAGER` et `DASHBOARD` disposent d'un accès global.
 - Garde-fous : impossible de désactiver, rétrograder ou supprimer son propre compte
   administrateur, ni de supprimer le dernier administrateur actif.
 - Journal d'audit immuable depuis l'application (aucune commande de suppression).
@@ -100,7 +126,7 @@ Deux modes de déploiement partagent la même logique métier :
 ## Compte initial
 
 Au premier lancement (base sans aucun utilisateur), la base est créée automatiquement
-avec les trois ateliers et un compte administrateur `admin`. **Aucun mot de passe
+avec trois ateliers initiaux et un compte administrateur `admin`. **Aucun mot de passe
 n'est écrit en dur** :
 
 - si la variable d'environnement `ATELIERPRO_ADMIN_PASSWORD` est définie (8 caractères
@@ -141,7 +167,7 @@ La base `atelierpro.db` est stockée dans le dossier de données applicatives
 │   │   ├── db.rs                # Schéma SQLite + migrations + seed
 │   │   ├── auth.rs              # Argon2, sessions, verrouillage, garde-fous
 │   │   ├── equipements.rs       # CRUD, filtres (dont période), doublons, exports
-│   │   ├── reparations.rs       # Cycle réparation, statuts, validation, expédition, stats
+│   │   ├── reparations.rs       # Cycle réparation, statuts, expédition, stats
 │   │   ├── users.rs             # CRUD comptes, déverrouillage
 │   │   ├── stats.rs             # Agrégats dashboard
 │   │   ├── audit.rs             # Journal d'audit
@@ -160,7 +186,7 @@ La base `atelierpro.db` est stockée dans le dossier de données applicatives
 ├── outils/                      # Outils Windows prêts à l'emploi (voir outils/LISEZMOI.md)
 │   ├── nginx/                   # nginx 1.30.8 portable (extrait)
 │   ├── nodejs/                  # Node.js 22 LTS portable (extrait)
-│   ├── archives/                # rustup, Build Tools, WebView2, archives nginx/node
+│   ├── archives/                # supprimé pour alléger (voir outils/LISEZMOI.md)
 │   ├── installer.ps1/.bat       # installation guidée des outils
 │   ├── verifier.ps1/.bat        # contrôle de l'environnement
 │   └── environnement.ps1        # PATH pour une session PowerShell
@@ -176,21 +202,23 @@ La base `atelierpro.db` est stockée dans le dossier de données applicatives
 
 ### Base de données
 
-- `services` : les trois ateliers (seed unique, sans doublon).
-- `users` : comptes, rôle `ADMIN`/`USER`, atelier obligatoire pour un `USER`,
-  `must_change_password`, compteur d'échecs et date de verrouillage.
-- `equipements` : 15 champs métier + `created_by` et `updated_at`.
+- `services` : les ateliers et leurs activités (`gestion_stock`,
+  `gestion_reparation`) ; seed initial de trois ateliers, sans doublon.
+- `users` : comptes, rôles `ADMIN`, `MANAGER`, `USER` et `DASHBOARD`, atelier
+  obligatoire uniquement pour un `USER`, `must_change_password`, compteur d'échecs
+  et date de verrouillage.
+- `equipements` : 14 champs métier + `created_by` et `updated_at`.
 - `reparations` : dossier de réparation lié à un atelier et, facultativement, à un
   équipement du stock. Numéro `REP-AAAA-0001` **unique par atelier**, provenance,
   panne déclarée, statut, priorité, diagnostic, travaux, pièces, technicien, dates de
-  réception/fin/sortie, destinataire, bon de sortie et validation.
+  réception/fin/sortie, destinataire et bon de sortie.
 - `reparation_events` : timeline horodatée de chaque création, modification,
-  changement de statut, validation et expédition (utilisateur + détail).
+  changement de statut et expédition (utilisateur + détail).
 - `audit_logs` : historique horodaté. `user_id`, `equipement_id` et `reparation_id`
   sont volontairement non contraints pour conserver la trace après suppression d'un
   compte, d'un matériel ou d'un dossier.
 
-Contraintes SQL : rôles, états, validations et statuts de réparation vérifiés par
+Contraintes SQL : rôles, états et statuts de réparation vérifiés par
 `CHECK`, quantité positive, date de sortie cohérente contrôlée côté Rust, index sur
 les colonnes filtrées et **unicité `(service_id, numero_reparation)`**.
 Le schéma est versionné par `PRAGMA user_version` ; `db.rs` applique les migrations
@@ -208,14 +236,13 @@ colonne `audit_logs.reparation_id`).
 | `EXPEDIE_RETOURNE` | rendu au service émetteur | terminal |
 
 Priorités : `NORMALE`, `URGENTE`, `CRITIQUE`. L'**expédition** exige le statut
-`REPARE` ou `IRREPARABLE`, la validation administrateur (`Validé`), une
-`date_sortie` et un `bon_sortie`. Chaque transition, validation et expédition est
-horodatée dans `reparation_events` et `audit_logs`.
+`REPARE` ou `IRREPARABLE`, une `date_sortie` et un `bon_sortie`. Chaque transition
+et expédition est horodatée dans `reparation_events` et `audit_logs`.
 
 ## Prérequis
 
-- **Node.js** 18+ et npm
-- **Rust** 1.77+ (stable) avec Cargo
+- **Node.js** 20.19+ (ou 22.12+) et npm
+- **Rust** 1.92+ (stable) avec Cargo
 - Dépendances système Tauri v2 pour Linux (WebKitGTK, etc.) :
   <https://v2.tauri.app/start/prerequisites/>
 - **nginx** (uniquement pour le déploiement web)
@@ -261,9 +288,9 @@ Le serveur HTTP est produit dans `src-tauri/target/release/atelierpro-server`.
 ## Démarrage intranet avec les scripts
 
 Les scripts de la racine automatisent tout le cycle : vérification des outils,
-`npm install` si nécessaire, `npm run build`, compilation Rust en release, lancement
-du backend en arrière-plan, génération de la configuration nginx et démarrage ou
-rechargement de nginx.
+installation contrôlée des dépendances npm (`npm ci --include=dev`), `npm run build`,
+compilation Rust en release, lancement du backend en arrière-plan, génération de la
+configuration nginx et démarrage ou rechargement de nginx.
 
 ### Linux (Arch Linux)
 
@@ -337,6 +364,25 @@ Les chemins de données, journaux et PID sont les mêmes que sous Linux (`data\`
 `logs\`, `run\`). Les détails, tailles, prérequis Internet et dépannage sont dans
 `outils/LISEZMOI.md`.
 
+Points spécifiques à Windows :
+
+- **Port 80** : nginx ne peut l'ouvrir qu'avec des droits administrateur. Si
+  `start.bat` est double-cliqué sans élévation, le script bascule automatiquement
+  sur le port **8088** et affiche l'URL. Pour imposer un port, définissez
+  `ATELIERPRO_HTTP_PORT` et lancez le script en administrateur si le port est
+  inférieur à 1024.
+- **Ne copiez pas `node_modules`** depuis Linux/macOS : les binaires `.bin\tsc.cmd`
+  et `vite.cmd` propres à Windows seraient absents. `start.ps1` détecte ce cas et
+  réinstalle les dépendances avec `npm ci --include=dev`.
+- **Chemin court** : évitez les dossiers très profonds (`Downloads\...\...`) à
+  cause de la limite de 260 caractères de Windows. Préférez par exemple
+  `C:\AtelierPro`.
+- **Pare-feu** : au premier démarrage, Windows peut demander l'autorisation pour
+  `nginx.exe`. Acceptez pour les réseaux privés afin de rendre l'intranet
+  accessible aux autres postes.
+- **Mode desktop** : `npm run tauri build` produit un installateur NSIS dans
+  `src-tauri\target\release\bundle\nsis\` (WiX/MSI peut nécessiter Internet).
+
 > Si le port 80 est déjà utilisé (IIS, service Windows, autre serveur web),
 > utilisez `ATELIERPRO_HTTP_PORT` avec un port libre, par exemple 8088.
 
@@ -348,6 +394,11 @@ Les chemins de données, journaux et PID sont les mêmes que sous Linux (`data\`
 | `ATELIERPRO_BIND` | `127.0.0.1:8080` | adresse d'écoute du backend Rust |
 | `ATELIERPRO_DATA_DIR` | `./data` | dossier de la base et des sauvegardes |
 | `ATELIERPRO_SECURE_COOKIES` | désactivé | `1` pour ajouter `Secure` au cookie (HTTPS) |
+
+> Sans `ATELIERPRO_DATA_DIR`, le serveur autonome utilise
+> `$XDG_DATA_HOME/com.ateliers.gestionmateriel` (ou `~/.local/share/...`) sous Linux
+> et `%APPDATA%\com.ateliers.gestionmateriel` (repli `%LOCALAPPDATA%`) sous Windows.
+> Les scripts `start.sh` / `start.ps1` imposent `./data`.
 
 > Pour un accès distant, placez nginx derrière TLS (reverse proxy d'entreprise ou
 > certificat) et activez `ATELIERPRO_SECURE_COOKIES=1` avant le démarrage.
@@ -446,17 +497,16 @@ sauf `POST /api/login` et `GET /api/health`.
 | `POST` | `/api/login`, `/api/logout` | session |
 | `GET` | `/api/session`, `/api/services`, `/api/stats` | lecture |
 | `POST` | `/api/change-password` | changement de son propre mot de passe |
-| `GET`/`POST` | `/api/equipements` | liste / création (ADMIN) |
-| `GET`/`PUT`/`DELETE` | `/api/equipements/{id}` | fiche / modification / suppression (ADMIN) |
-| `POST` | `/api/equipements/{id}/intervention` | mise à jour terrain (USER/ADMIN) |
-| `POST` | `/api/equipements/{id}/validation` | validation (ADMIN) |
-| `GET` | `/api/equipements/export.csv`, `/api/equipements/export.xlsx` | exports |
-| `GET`/`POST` | `/api/reparations` | liste / réception d'un dossier (USER atelier, ADMIN) |
-| `GET`/`PUT`/`DELETE` | `/api/reparations/{id}` | fiche + timeline / modification / suppression (ADMIN) |
-| `POST` | `/api/reparations/{id}/statut` | changement de statut contrôlé (USER atelier, ADMIN) |
-| `POST` | `/api/reparations/{id}/validation` | validation / rejet de la clôture (ADMIN) |
-| `POST` | `/api/reparations/{id}/expedition` | expédition contrôlée (date + bon + validation) |
+| `GET`/`POST` | `/api/equipements` | liste globale ou atelier / création (ADMIN, MANAGER, USER atelier) |
+| `GET`/`PUT`/`DELETE` | `/api/equipements/{id}` | fiche / modification (ADMIN, MANAGER) / suppression (ADMIN) |
+| `POST` | `/api/equipements/{id}/intervention` | mise à jour terrain (USER atelier, MANAGER, ADMIN) |
+| `GET` | `/api/equipements/export.csv`, `/api/equipements/export.xlsx` | exports (périmètre du compte) |
+| `GET`/`POST` | `/api/reparations` | liste globale ou atelier / réception d'un dossier (ADMIN, MANAGER, USER atelier) |
+| `GET`/`PUT`/`DELETE` | `/api/reparations/{id}` | fiche + timeline / modification (ADMIN, MANAGER, USER atelier) / suppression (ADMIN) |
+| `POST` | `/api/reparations/{id}/statut` | changement de statut contrôlé (ADMIN, MANAGER, USER atelier) |
+| `POST` | `/api/reparations/{id}/expedition` | expédition contrôlée (date + bon) |
 | `GET` | `/api/reparations/export.csv` | export CSV `;` BOM UTF-8 |
+| `GET` | `/api/reparations/export.xlsx` | export Excel des réparations |
 | `GET`/`POST` | `/api/users` | comptes (ADMIN) |
 | `PUT`/`DELETE` | `/api/users/{id}` | comptes (ADMIN) |
 | `POST` | `/api/users/{id}/reset-password` | changement du mot de passe (ADMIN, changement obligatoire optionnel) |
@@ -467,10 +517,10 @@ sauf `POST /api/login` et `GET /api/health`.
 | `GET`/`DELETE` | `/api/backups/{filename}` | téléchargement / suppression (ADMIN) |
 | `POST` | `/api/backups/{filename}/restore` | restauration SQLite (ADMIN) |
 
-Les filtres de liste et d'export acceptent `search`, `etat`, `validation`,
-`serviceId` (ADMIN), `dateFrom` et `dateTo` (`AAAA-MM-JJ`, bornes incluses).
-Les réparations acceptent `search`, `statut`, `priorite`, `validation`,
-`serviceId` (ADMIN), `dateFrom` et `dateTo` (période de réception).
+Les filtres de liste et d'export acceptent `search`, `etat`,
+`serviceId` (accès global), `dateFrom` et `dateTo` (`AAAA-MM-JJ`, bornes incluses).
+Les réparations acceptent `search`, `statut`, `priorite`,
+`serviceId` (accès global), `dateFrom` et `dateTo` (période de réception).
 
 ## Tests rapides (Arch Linux)
 
