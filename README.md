@@ -87,6 +87,9 @@ partage la même logique métier :
   réparation, atelier…).
 - **Sauvegarde / restauration SQLite** : création de copies cohérentes,
   téléchargement, restauration avec copie de sécurité automatique et suppression.
+  L'administrateur planifie en outre les **sauvegardes automatiques** selon la
+  périodicité de son choix : chaque semaine, tous les 15 jours, chaque mois ou
+  une période personnalisée en jours.
 
 ## Sécurité
 
@@ -120,6 +123,10 @@ partage la même logique métier :
   passe (`PASSWORD_CHANGE_REQUIRED`, HTTP 403).
 - **Sauvegardes SQLite** cohérentes (`VACUUM INTO`), restaurées via l'API de backup
   en ligne de SQLite, avec contrôle d'intégrité et copie de sécurité préalable.
+- **Planification des sauvegardes** réservée aux administrateurs, stockée dans SQLite
+  et vérifiée périodiquement par le serveur (toutes les 30 secondes) même sans
+  navigateur ouvert ; une échéance dépassée pendant un arrêt est rattrapée au
+  redémarrage.
 - Erreurs SQL jamais exposées à l'interface ; messages génériques côté client.
 - **Content Security Policy** restrictive en production (`script-src 'self'`, IPC
   limité côté desktop, CSP nginx côté web) et CSP dédiée au serveur de développement.
@@ -219,13 +226,16 @@ La base `atelierpro.db` est stockée dans le dossier de données applicatives
 - `audit_logs` : historique horodaté. `user_id`, `equipement_id` et `reparation_id`
   sont volontairement non contraints pour conserver la trace après suppression d'un
   compte, d'un matériel ou d'un dossier.
+- `backup_schedule` : réglage unique de la sauvegarde automatique (activation,
+  périodicité, période personnalisée en jours, prochaine échéance, dernière
+  exécution et dernier fichier créé).
 
 Contraintes SQL : rôles, états et statuts de réparation vérifiés par
 `CHECK`, quantité positive, date de sortie cohérente contrôlée côté Rust, index sur
 les colonnes filtrées et **unicité `(service_id, numero_reparation)`**.
 Le schéma est versionné par `PRAGMA user_version` ; `db.rs` applique les migrations
-nécessaires aux bases existantes (ajout idempotent des tables réparations et de la
-colonne `audit_logs.reparation_id`).
+nécessaires aux bases existantes (ajout idempotent des tables réparations,
+`backup_schedule` et de la colonne `audit_logs.reparation_id`).
 
 ### Cycle des réparations
 
@@ -447,6 +457,12 @@ chemins absolus et le port choisis, sans modifier le fichier modèle.
 - Les sauvegardes SQLite sont conservées dans `data\backups\` (ou
   `%ATELIERPRO_DATA_DIR%\backups\`). Une restauration crée automatiquement une
   copie de sécurité de l'état courant et invalide toutes les sessions.
+- La **planification des sauvegardes** se règle dans
+  **Administration → Sauvegardes** : activation, périodicité (hebdomadaire,
+  tous les 15 jours, mensuelle ou personnalisée de 1 à 3650 jours), date de la
+  prochaine échéance et dernière sauvegarde automatique. Chaque sauvegarde
+  automatique est créée par le serveur et journalisée (`BACKUP_DATABASE_AUTO`) ;
+  aucune tâche système Windows ni accès Internet n'est nécessaire.
 - Après 5 échecs consécutifs, un compte est verrouillé 15 minutes. Un administrateur
   peut le déverrouiller immédiatement depuis **Administration → Utilisateurs**.
 - La fiche imprimable utilise le CSS `@media print` : seule la fiche est imprimée.
@@ -482,6 +498,7 @@ sauf `POST /api/login` et `GET /api/health`.
 | `POST` | `/api/users/{id}/unlock` | déverrouillage après 5 échecs (ADMIN) |
 | `GET` | `/api/audit` | journal (ADMIN) |
 | `GET`/`POST` | `/api/backups` | liste / création de sauvegarde (ADMIN) |
+| `GET`/`PUT` | `/api/backups/schedule` | consultation / réglage de la planification des sauvegardes (ADMIN) |
 | `GET`/`DELETE` | `/api/backups/{filename}` | téléchargement / suppression (ADMIN) |
 | `POST` | `/api/backups/{filename}/restore` | restauration SQLite (ADMIN) |
 

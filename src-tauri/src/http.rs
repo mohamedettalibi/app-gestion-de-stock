@@ -22,11 +22,12 @@ use serde::Deserialize;
 use crate::auth;
 use crate::error::AppError;
 use crate::models::{
-    AuditFilters, AuditPage, AuthUser, BackupInfo, ChangePasswordPayload, CreateServicePayload,
-    CreateUserPayload, DashboardStats, Equipement, EquipementFilters, EquipementPayload,
-    InterventionPayload, Reparation, ReparationDetail, ReparationExpeditionPayload,
-    ReparationFilters, ReparationPayload, ReparationStatutPayload,
-    ResetPasswordPayload, Service, SetUserActifPayload, UpdateUserPayload,
+    AuditFilters, AuditPage, AuthUser, BackupInfo, BackupSchedule, ChangePasswordPayload,
+    CreateServicePayload, CreateUserPayload, DashboardStats, Equipement, EquipementFilters,
+    EquipementPayload, InterventionPayload, Reparation, ReparationDetail,
+    ReparationExpeditionPayload, ReparationFilters, ReparationPayload, ReparationStatutPayload,
+    ResetPasswordPayload, Service, SetUserActifPayload, UpdateBackupSchedulePayload,
+    UpdateUserPayload,
 };
 
 const SESSION_TTL: Duration = Duration::from_secs(12 * 60 * 60);
@@ -112,6 +113,38 @@ pub fn serve() -> Result<(), String> {
             .map_err(|err| format!("Impossible d'écouter sur {bind} : {err}"))?;
         println!("[atelierpro] base de données : {}", data_dir.display());
         println!("[atelierpro] API HTTP à l'écoute sur http://{bind}");
+
+        // Vérifie périodiquement la planification des sauvegardes. Un contrôle
+        // immédiat rattrape une échéance dépassée pendant l'arrêt du serveur.
+        let scheduler_state = state.clone();
+        tokio::spawn(async move {
+            loop {
+                let conn = scheduler_state.conn.clone();
+                let data_dir = scheduler_state.data_dir.clone();
+                let result = tokio::task::spawn_blocking(move || {
+                    let conn = conn
+                        .lock()
+                        .map_err(|_| AppError::internal("État de la base indisponible."))?;
+                    crate::backup::run_due_scheduled_backup(&conn, &data_dir)
+                })
+                .await;
+                match result {
+                    Ok(Ok(Some(info))) => println!(
+                        "[atelierpro] sauvegarde automatique créée : {}",
+                        info.filename
+                    ),
+                    Ok(Ok(None)) => {}
+                    Ok(Err(err)) => {
+                        eprintln!("[atelierpro] sauvegarde planifiée : {}", err.message)
+                    }
+                    Err(err) => {
+                        eprintln!("[atelierpro] tâche de sauvegarde interrompue : {err}")
+                    }
+                }
+                tokio::time::sleep(Duration::from_secs(30)).await;
+            }
+        });
+
         axum::serve(listener, router(state))
             .await
             .map_err(|err| err.to_string())
@@ -173,6 +206,10 @@ fn router(state: ApiState) -> Router {
         .route("/api/users/{id}/unlock", post(unlock_user))
         .route("/api/audit", get(list_audit_logs))
         .route("/api/backups", get(list_backups).post(create_backup))
+        .route(
+            "/api/backups/schedule",
+            get(get_backup_schedule).put(update_backup_schedule),
+        )
         .route(
             "/api/backups/{filename}",
             get(download_backup).delete(delete_backup),
@@ -876,6 +913,33 @@ async fn list_audit_logs(
 // ---------------------------------------------------------------------------
 // Sauvegarde / restauration SQLite (ADMIN)
 // ---------------------------------------------------------------------------
+
+async fn get_backup_schedule(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+) -> ApiResult<Json<BackupSchedule>> {
+    require_admin(&state, &headers)?;
+    let conn = state
+        .conn
+        .lock()
+        .map_err(|_| AppError::internal("État de la base indisponible."))?;
+    Ok(Json(crate::backup::get_schedule(&conn)?))
+}
+
+async fn update_backup_schedule(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    Json(payload): Json<UpdateBackupSchedulePayload>,
+) -> ApiResult<Json<BackupSchedule>> {
+    let admin = require_admin(&state, &headers)?;
+    let conn = state
+        .conn
+        .lock()
+        .map_err(|_| AppError::internal("État de la base indisponible."))?;
+    Ok(Json(crate::backup::update_schedule(
+        &conn, &payload, &admin,
+    )?))
+}
 
 async fn list_backups(
     State(state): State<ApiState>,

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import {
+  CalendarClock,
   CircleAlert,
   Clock3,
   Database,
@@ -7,21 +8,50 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Save,
   ShieldCheck,
   Trash2,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { api, ApiError } from "../lib/api";
 import { formatDateTime, formatNumber } from "../lib/format";
-import type { BackupInfo } from "../types";
+import type {
+  BackupFrequency,
+  BackupInfo,
+  BackupSchedule,
+  UpdateBackupSchedulePayload,
+} from "../types";
 import {
   Badge,
   Button,
   ConfirmDialog,
   EmptyState,
+  Input,
   LoadingState,
+  Select,
+  Toggle,
 } from "../components/ui";
 import { useToast } from "../components/ToastProvider";
+
+const FREQUENCY_OPTIONS: Array<{ value: BackupFrequency; label: string }> = [
+  { value: "WEEKLY", label: "Chaque semaine (tous les 7 jours)" },
+  { value: "BIWEEKLY", label: "Tous les 15 jours" },
+  { value: "MONTHLY", label: "Chaque mois" },
+  { value: "CUSTOM", label: "Autre période (en jours)" },
+];
+
+function scheduleLabel(frequency: BackupFrequency, customDays: number | null): string {
+  switch (frequency) {
+    case "WEEKLY":
+      return "Chaque semaine";
+    case "BIWEEKLY":
+      return "Tous les 15 jours";
+    case "MONTHLY":
+      return "Chaque mois";
+    case "CUSTOM":
+      return `Tous les ${customDays ?? "—"} jours`;
+  }
+}
 
 function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 o";
@@ -43,6 +73,17 @@ export function BackupTab() {
   const [restoreTarget, setRestoreTarget] = useState<BackupInfo | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<BackupInfo | null>(null);
 
+  const [schedule, setSchedule] = useState<BackupSchedule | null>(null);
+  const [scheduleLoading, setScheduleLoading] = useState(true);
+  const [scheduleError, setScheduleError] = useState<string | null>(null);
+  const [scheduleReloadKey, setScheduleReloadKey] = useState(0);
+  const [scheduleEnabled, setScheduleEnabled] = useState(false);
+  const [scheduleFrequency, setScheduleFrequency] =
+    useState<BackupFrequency>("WEEKLY");
+  const [customDays, setCustomDays] = useState("15");
+  const [customDaysError, setCustomDaysError] = useState<string | null>(null);
+  const [savingSchedule, setSavingSchedule] = useState(false);
+
   useEffect(() => {
     let active = true;
     setLoading(true);
@@ -63,12 +104,87 @@ export function BackupTab() {
     };
   }, [reloadKey]);
 
+  useEffect(() => {
+    let active = true;
+    setScheduleLoading(true);
+    setScheduleError(null);
+    api
+      .getBackupSchedule()
+      .then((data) => {
+        if (!active) return;
+        setSchedule(data);
+        setScheduleEnabled(data.enabled);
+        setScheduleFrequency(data.frequency);
+        setCustomDays(data.customDays != null ? String(data.customDays) : "15");
+        setCustomDaysError(null);
+      })
+      .catch((err) => {
+        if (active) {
+          setScheduleError(
+            err instanceof ApiError ? err.message : "Chargement de la planification impossible.",
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setScheduleLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [scheduleReloadKey]);
+
   const totalSize = useMemo(
     () => backups.reduce((sum, item) => sum + item.sizeBytes, 0),
     [backups],
   );
 
   const refresh = () => setReloadKey((value) => value + 1);
+  const refreshSchedule = () => setScheduleReloadKey((value) => value + 1);
+
+  const handleSaveSchedule = async () => {
+    let days: number | null = null;
+    if (scheduleFrequency === "CUSTOM") {
+      const parsed = Number(customDays);
+      if (!Number.isInteger(parsed) || parsed < 1 || parsed > 3650) {
+        setCustomDaysError(
+          "Saisissez un nombre entier de jours compris entre 1 et 3650.",
+        );
+        return;
+      }
+      days = parsed;
+      setCustomDaysError(null);
+    }
+
+    const payload: UpdateBackupSchedulePayload = {
+      enabled: scheduleEnabled,
+      frequency: scheduleFrequency,
+      customDays: scheduleFrequency === "CUSTOM" ? days : null,
+    };
+
+    setSavingSchedule(true);
+    try {
+      const updated = await api.updateBackupSchedule(payload);
+      setSchedule(updated);
+      setScheduleEnabled(updated.enabled);
+      setScheduleFrequency(updated.frequency);
+      if (updated.customDays != null) setCustomDays(String(updated.customDays));
+      setScheduleError(null);
+      toast.success(
+        updated.enabled
+          ? `Sauvegarde automatique activée (${scheduleLabel(updated.frequency, updated.customDays).toLowerCase()}).`
+          : "La sauvegarde automatique est désactivée.",
+        "Planification enregistrée",
+      );
+    } catch (err) {
+      toast.error(
+        err instanceof ApiError
+          ? err.message
+          : "Enregistrement de la planification impossible.",
+      );
+    } finally {
+      setSavingSchedule(false);
+    }
+  };
 
   const handleCreate = async () => {
     setCreating(true);
@@ -165,6 +281,149 @@ export function BackupTab() {
             Créer une sauvegarde
           </Button>
         </div>
+      </div>
+
+      <div className="card p-5">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+          <div className="flex items-start gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-600">
+              <CalendarClock size={18} />
+            </span>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm font-bold text-ink-900">
+                  Sauvegarde automatique planifiée
+                </h2>
+                {scheduleLoading && !schedule ? (
+                  <Badge tone="slate">Chargement…</Badge>
+                ) : schedule?.enabled ? (
+                  <Badge tone="emerald">Activée</Badge>
+                ) : (
+                  <Badge tone="slate">Désactivée</Badge>
+                )}
+              </div>
+              <p className="mt-1 max-w-2xl text-xs leading-relaxed text-ink-500">
+                Choisissez la périodicité des copies de la base. Le serveur les crée
+                automatiquement dans le dossier <code className="rounded bg-ink-100 px-1 py-0.5 font-mono text-[10px] text-ink-700">backups</code>{" "}
+                sans navigateur ouvert et sans connexion Internet. Une échéance dépassée
+                pendant un arrêt du serveur est rattrapée au redémarrage.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {scheduleError ? (
+          <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700">
+            <span className="flex items-center gap-2">
+              <CircleAlert size={15} />
+              {scheduleError}
+            </span>
+            <Button variant="secondary" size="sm" onClick={refreshSchedule}>
+              Réessayer
+            </Button>
+          </div>
+        ) : scheduleLoading && !schedule ? (
+          <LoadingState label="Chargement de la planification…" />
+        ) : schedule ? (
+          <div className="mt-5 grid gap-4 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,0.85fr)]">
+            <div className="space-y-4 rounded-xl border border-ink-100 bg-ink-50/40 p-4">
+              <Toggle
+                checked={scheduleEnabled}
+                onChange={setScheduleEnabled}
+                label="Activer les sauvegardes automatiques"
+                description="Le serveur exécute la sauvegarde planifiée même sans utilisateur connecté."
+              />
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Select
+                  label="Périodicité"
+                  value={scheduleFrequency}
+                  onChange={(event) => {
+                    setScheduleFrequency(event.target.value as BackupFrequency);
+                    setCustomDaysError(null);
+                  }}
+                >
+                  {FREQUENCY_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </Select>
+                {scheduleFrequency === "CUSTOM" ? (
+                  <Input
+                    label="Nombre de jours"
+                    type="number"
+                    min={1}
+                    max={3650}
+                    step={1}
+                    value={customDays}
+                    error={customDaysError ?? undefined}
+                    hint="Entre 1 et 3650 jours."
+                    onChange={(event) => {
+                      setCustomDays(event.target.value);
+                      setCustomDaysError(null);
+                    }}
+                  />
+                ) : (
+                  <div className="hidden sm:block" />
+                )}
+              </div>
+              <div className="flex justify-end">
+                <Button
+                  leftIcon={<Save size={15} />}
+                  onClick={handleSaveSchedule}
+                  loading={savingSchedule}
+                >
+                  Enregistrer la planification
+                </Button>
+              </div>
+            </div>
+
+            <div className="space-y-3 rounded-xl border border-ink-100 p-4">
+              <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-ink-400">
+                État enregistré sur le serveur
+              </p>
+              <div className="flex items-center justify-between gap-3 text-xs">
+                <span className="text-ink-500">Périodicité</span>
+                <Badge tone={schedule.enabled ? "brand" : "slate"} dot={false}>
+                  {schedule.enabled
+                    ? scheduleLabel(schedule.frequency, schedule.customDays)
+                    : "Désactivée"}
+                </Badge>
+              </div>
+              <div className="flex items-center justify-between gap-3 text-xs">
+                <span className="text-ink-500">Prochaine sauvegarde</span>
+                <span className="inline-flex items-center gap-1.5 font-medium text-ink-800">
+                  <Clock3 size={12} className="text-ink-400" />
+                  {schedule.enabled && schedule.nextRunAt
+                    ? formatDateTime(schedule.nextRunAt)
+                    : "—"}
+                </span>
+              </div>
+              <div className="border-t border-ink-100 pt-3 text-xs">
+                <p className="text-ink-500">Dernière sauvegarde automatique</p>
+                {schedule.lastRunAt ? (
+                  <>
+                    <p className="mt-1 font-medium text-ink-800">
+                      {formatDateTime(schedule.lastRunAt)}
+                    </p>
+                    {schedule.lastBackupFilename ? (
+                      <p className="mt-0.5 truncate font-mono text-[10px] text-ink-400">
+                        {schedule.lastBackupFilename}
+                      </p>
+                    ) : null}
+                  </>
+                ) : (
+                  <p className="mt-1 text-ink-400">Aucune exécution pour l'instant.</p>
+                )}
+              </div>
+              {schedule.updatedAt ? (
+                <p className="text-[10px] text-ink-400">
+                  Réglage mis à jour le {formatDateTime(schedule.updatedAt)}
+                </p>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
       </div>
 
       <div className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-[11px] leading-relaxed text-sky-800">

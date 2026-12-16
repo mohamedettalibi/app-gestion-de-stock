@@ -441,3 +441,21 @@ export interface BackupInfo {
   sizeBytes: number;
   createdAt: string;
 }
+
+export type BackupFrequency = "WEEKLY" | "BIWEEKLY" | "MONTHLY" | "CUSTOM";
+
+export interface BackupSchedule {
+  enabled: boolean;
+  frequency: BackupFrequency;
+  customDays: number | null;
+  nextRunAt: string | null;
+  lastRunAt: string | null;
+  lastBackupFilename: string | null;
+  updatedAt: string | null;
+}
+
+export interface UpdateBackupSchedulePayload {
+  enabled: boolean;
+  frequency: BackupFrequency;
+  customDays?: number | null;
+}

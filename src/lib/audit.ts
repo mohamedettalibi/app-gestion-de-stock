@@ -30,6 +30,8 @@ export const AUDIT_ACTIONS: Array<{ value: string; label: string }> = [
   { value: "EXPORT_CSV", label: "Export CSV" },
   { value: "EXPORT_EXCEL", label: "Export Excel" },
   { value: "BACKUP_DATABASE", label: "Sauvegarde de la base" },
+  { value: "BACKUP_DATABASE_AUTO", label: "Sauvegarde automatique" },
+  { value: "UPDATE_BACKUP_SCHEDULE", label: "Planification des sauvegardes" },
   { value: "RESTORE_DATABASE", label: "Restauration de la base" },
   { value: "DELETE_BACKUP", label: "Suppression de sauvegarde" },
   { value: "LOGIN", label: "Connexion" },
@@ -90,6 +92,10 @@ export function auditActionMeta(action: string): AuditActionMeta {
       return { label: "Export Excel", tone: "emerald" };
     case "BACKUP_DATABASE":
       return { label: "Sauvegarde base", tone: "violet" };
+    case "BACKUP_DATABASE_AUTO":
+      return { label: "Sauvegarde automatique", tone: "violet" };
+    case "UPDATE_BACKUP_SCHEDULE":
+      return { label: "Planification sauvegardes", tone: "sky" };
     case "RESTORE_DATABASE":
       return { label: "Restauration base", tone: "amber" };
     case "DELETE_BACKUP":

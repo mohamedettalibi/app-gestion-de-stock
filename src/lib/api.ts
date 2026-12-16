@@ -4,6 +4,7 @@ import type {
   AuditPage,
   AuthUser,
   BackupInfo,
+  BackupSchedule,
   CreateServicePayload,
   CreateUserPayload,
   DashboardStats,
@@ -19,6 +20,7 @@ import type {
   ReparationPayload,
   ReparationStatutPayload,
   Service,
+  UpdateBackupSchedulePayload,
   UpdateUserPayload,
 } from "../types";
 
@@ -364,6 +366,14 @@ async function callHttp(
         "DELETE",
         `/api/backups/${encodeURIComponent(String(args.filename))}`,
       );
+    case "get_backup_schedule_command":
+      return request<BackupSchedule>("GET", "/api/backups/schedule");
+    case "update_backup_schedule_command":
+      return request<BackupSchedule>(
+        "PUT",
+        "/api/backups/schedule",
+        payload,
+      );
     default:
       throw new ApiError(`Commande inconnue : ${command}`, "INTERNAL");
   }
@@ -460,6 +470,10 @@ export const api = {
     call<void>("restore_backup_command", { filename }),
   deleteBackup: (filename: string) =>
     call<void>("delete_backup_command", { filename }),
+  getBackupSchedule: () =>
+    call<BackupSchedule>("get_backup_schedule_command"),
+  updateBackupSchedule: (payload: UpdateBackupSchedulePayload) =>
+    call<BackupSchedule>("update_backup_schedule_command", { payload }),
   downloadBackup: (filename: string) => downloadBackup(filename),
 };
 

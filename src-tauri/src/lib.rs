@@ -52,6 +52,24 @@ pub fn run() {
             // premier échec de connexion sur un identifiant inconnu).
             auth::warm_up();
             app.manage(AppState::new(conn, data_dir));
+
+            // Planification des sauvegardes également disponible en mode desktop.
+            let handle = app.handle().clone();
+            std::thread::spawn(move || loop {
+                {
+                    let state = handle.state::<AppState>();
+                    let result = match state.conn.lock() {
+                        Ok(conn) => backup::run_due_scheduled_backup(&conn, &state.data_dir)
+                            .map(|_| ())
+                            .map_err(|err| err.message),
+                        Err(_) => Err("état de la base indisponible".to_string()),
+                    };
+                    if let Err(message) = result {
+                        eprintln!("[atelierpro] sauvegarde planifiée : {message}");
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_secs(30));
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -89,6 +107,8 @@ pub fn run() {
             backup::create_backup_command,
             backup::restore_backup_command,
             backup::delete_backup_command,
+            backup::get_backup_schedule_command,
+            backup::update_backup_schedule_command,
             backup::export_backup_command,
         ])
         .run(tauri::generate_context!())

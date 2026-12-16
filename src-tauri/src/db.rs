@@ -199,7 +199,25 @@ fn create_schema(conn: &Connection) -> Result<(), AppError> {
         CREATE UNIQUE INDEX IF NOT EXISTS idx_reparations_numero_service
             ON reparations(service_id, numero_reparation COLLATE NOCASE);
 
-        PRAGMA user_version = 6;
+        -- Planification des sauvegardes SQLite : une seule ligne de réglage,
+        -- modifiable uniquement par un administrateur.
+        CREATE TABLE IF NOT EXISTS backup_schedule (
+            id                   INTEGER PRIMARY KEY CHECK (id = 1),
+            enabled              INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
+            frequency            TEXT NOT NULL DEFAULT 'WEEKLY'
+                                 CHECK (frequency IN ('WEEKLY', 'BIWEEKLY', 'MONTHLY', 'CUSTOM')),
+            custom_days          INTEGER
+                                 CHECK (custom_days IS NULL OR (custom_days >= 1 AND custom_days <= 3650)),
+            next_run_at          TEXT,
+            last_run_at          TEXT,
+            last_backup_filename TEXT,
+            updated_at           TEXT,
+            updated_by           INTEGER
+        );
+        INSERT OR IGNORE INTO backup_schedule (id, enabled, frequency)
+        VALUES (1, 0, 'WEEKLY');
+
+        PRAGMA user_version = 7;
         "#,
     )?;
     Ok(())
@@ -365,7 +383,26 @@ pub(crate) fn migrate_schema(conn: &Connection) -> Result<(), AppError> {
         conn.execute_batch("ALTER TABLE reparations DROP COLUMN validation;")?;
     }
 
-    conn.execute_batch("PRAGMA user_version = 6;")?;
+    // Planification des sauvegardes : table créée aussi après restauration
+    // d'une sauvegarde produite par une version antérieure.
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS backup_schedule (
+            id                   INTEGER PRIMARY KEY CHECK (id = 1),
+            enabled              INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
+            frequency            TEXT NOT NULL DEFAULT 'WEEKLY'
+                                 CHECK (frequency IN ('WEEKLY', 'BIWEEKLY', 'MONTHLY', 'CUSTOM')),
+            custom_days          INTEGER
+                                 CHECK (custom_days IS NULL OR (custom_days >= 1 AND custom_days <= 3650)),
+            next_run_at          TEXT,
+            last_run_at          TEXT,
+            last_backup_filename TEXT,
+            updated_at           TEXT,
+            updated_by           INTEGER
+        );
+        INSERT OR IGNORE INTO backup_schedule (id, enabled, frequency)
+        VALUES (1, 0, 'WEEKLY');
+        PRAGMA user_version = 7;",
+    )?;
     Ok(())
 }
 

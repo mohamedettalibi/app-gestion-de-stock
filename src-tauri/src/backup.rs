@@ -11,7 +11,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Months, SecondsFormat, TimeDelta, Utc};
 use rusqlite::backup::Backup;
 use rusqlite::{params, Connection};
 use serde::Serialize;
@@ -20,7 +20,10 @@ use tauri::{Manager, State};
 use crate::audit;
 use crate::auth;
 use crate::error::AppError;
-use crate::models::{AuthUser, BackupInfo, ExportResult};
+use crate::models::{
+    AuthUser, BackupFrequency, BackupInfo, BackupSchedule, ExportResult,
+    UpdateBackupSchedulePayload,
+};
 use crate::AppState;
 
 const BACKUP_DIR: &str = "backups";
@@ -261,6 +264,233 @@ pub(crate) fn delete_backup(
 }
 
 // ---------------------------------------------------------------------------
+// Planification des sauvegardes automatiques
+// ---------------------------------------------------------------------------
+
+fn format_utc(value: DateTime<Utc>) -> String {
+    value.to_rfc3339_opts(SecondsFormat::Secs, true)
+}
+
+fn normalized_custom_days(
+    frequency: BackupFrequency,
+    custom_days: Option<i64>,
+) -> Result<Option<i64>, AppError> {
+    if frequency != BackupFrequency::Custom {
+        return Ok(None);
+    }
+    match custom_days {
+        Some(days) if (1..=3650).contains(&days) => Ok(Some(days)),
+        _ => Err(AppError::validation(
+            "La période personnalisée doit être un nombre de jours compris entre 1 et 3650.",
+        )),
+    }
+}
+
+/// Calcule l'échéance suivante à partir de `now`. La périodicité mensuelle
+/// utilise le calendrier (et non 30 jours fixes), avec repli sur le dernier
+/// jour du mois lorsque le jour courant n'existe pas dans le mois suivant.
+fn next_run_after(
+    now: DateTime<Utc>,
+    frequency: BackupFrequency,
+    custom_days: Option<i64>,
+) -> Result<DateTime<Utc>, AppError> {
+    let next = match frequency {
+        BackupFrequency::Weekly => now + TimeDelta::days(7),
+        BackupFrequency::Biweekly => now + TimeDelta::days(15),
+        BackupFrequency::Monthly => now.checked_add_months(Months::new(1)).ok_or_else(|| {
+            AppError::validation("Impossible de calculer la prochaine échéance mensuelle.")
+        })?,
+        BackupFrequency::Custom => {
+            let days = normalized_custom_days(frequency, custom_days)?.ok_or_else(|| {
+                AppError::validation(
+                    "La période personnalisée doit être un nombre de jours compris entre 1 et 3650.",
+                )
+            })?;
+            now + TimeDelta::days(days)
+        }
+    };
+    Ok(next)
+}
+
+fn schedule_description(
+    enabled: bool,
+    frequency: BackupFrequency,
+    custom_days: Option<i64>,
+) -> String {
+    if !enabled {
+        return "Sauvegarde automatique désactivée".to_string();
+    }
+    match frequency {
+        BackupFrequency::Weekly => {
+            "Sauvegarde automatique activée : chaque semaine (7 jours)".to_string()
+        }
+        BackupFrequency::Biweekly => {
+            "Sauvegarde automatique activée : tous les 15 jours".to_string()
+        }
+        BackupFrequency::Monthly => "Sauvegarde automatique activée : chaque mois".to_string(),
+        BackupFrequency::Custom => format!(
+            "Sauvegarde automatique activée : tous les {} jours",
+            custom_days.unwrap_or(1)
+        ),
+    }
+}
+
+pub(crate) fn get_schedule(conn: &Connection) -> Result<BackupSchedule, AppError> {
+    conn.execute(
+        "INSERT OR IGNORE INTO backup_schedule (id, enabled, frequency)
+         VALUES (1, 0, 'WEEKLY')",
+        [],
+    )?;
+    let row = conn.query_row(
+        "SELECT enabled, frequency, custom_days, next_run_at, last_run_at,
+                last_backup_filename, updated_at
+         FROM backup_schedule
+         WHERE id = 1",
+        [],
+        |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<i64>>(2)?,
+                row.get::<_, Option<String>>(3)?,
+                row.get::<_, Option<String>>(4)?,
+                row.get::<_, Option<String>>(5)?,
+                row.get::<_, Option<String>>(6)?,
+            ))
+        },
+    )?;
+    let (
+        enabled,
+        frequency,
+        custom_days,
+        next_run_at,
+        last_run_at,
+        last_backup_filename,
+        updated_at,
+    ) = row;
+    let frequency = BackupFrequency::from_db(&frequency)
+        .ok_or_else(|| AppError::internal("Périodicité de sauvegarde invalide."))?;
+    Ok(BackupSchedule {
+        enabled: enabled != 0,
+        frequency,
+        custom_days,
+        next_run_at,
+        last_run_at,
+        last_backup_filename,
+        updated_at,
+    })
+}
+
+pub(crate) fn update_schedule(
+    conn: &Connection,
+    payload: &UpdateBackupSchedulePayload,
+    user: &AuthUser,
+) -> Result<BackupSchedule, AppError> {
+    let custom_days = normalized_custom_days(payload.frequency, payload.custom_days)?;
+    let existing = get_schedule(conn)?;
+    let now = Utc::now();
+    let next_run_at = if !payload.enabled {
+        None
+    } else {
+        let same_configuration = existing.enabled
+            && existing.frequency == payload.frequency
+            && existing.custom_days == custom_days;
+        let existing_next_is_valid = existing
+            .next_run_at
+            .as_deref()
+            .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
+            .is_some();
+        if same_configuration && existing_next_is_valid {
+            // Conserver l'échéance en cours lorsque seul l'enregistrement est
+            // confirmé sans changement de périodicité.
+            existing.next_run_at.clone()
+        } else {
+            Some(format_utc(next_run_after(
+                now,
+                payload.frequency,
+                custom_days,
+            )?))
+        }
+    };
+
+    conn.execute(
+        "UPDATE backup_schedule
+         SET enabled = ?1, frequency = ?2, custom_days = ?3, next_run_at = ?4,
+             updated_at = ?5, updated_by = ?6
+         WHERE id = 1",
+        params![
+            if payload.enabled { 1 } else { 0 },
+            payload.frequency.as_str(),
+            custom_days,
+            next_run_at,
+            audit::now_iso(),
+            Some(user.id),
+        ],
+    )?;
+
+    let schedule = get_schedule(conn)?;
+    let mut details =
+        schedule_description(schedule.enabled, schedule.frequency, schedule.custom_days);
+    if let Some(next) = schedule.next_run_at.as_deref() {
+        details.push_str(&format!(" — prochaine sauvegarde : {next}"));
+    }
+    audit::record(conn, Some(user.id), "UPDATE_BACKUP_SCHEDULE", None, details)?;
+    Ok(schedule)
+}
+
+/// Crée la sauvegarde si la planification est active et arrivée à échéance.
+/// Appelée périodiquement par le serveur HTTP et le mode desktop. En cas
+/// d'arrêt prolongé du serveur, l'échéance dépassée est rattrapée au
+/// redémarrage puis replanifiée à partir de maintenant.
+pub(crate) fn run_due_scheduled_backup(
+    conn: &Connection,
+    data_dir: &Path,
+) -> Result<Option<BackupInfo>, AppError> {
+    let schedule = get_schedule(conn)?;
+    if !schedule.enabled {
+        return Ok(None);
+    }
+    let Some(next_run_at) = schedule.next_run_at.as_deref() else {
+        return Ok(None);
+    };
+    let now = Utc::now();
+    let due = DateTime::parse_from_rfc3339(next_run_at)
+        .map(|value| value.with_timezone(&Utc))
+        .unwrap_or(now);
+    if due > now {
+        return Ok(None);
+    }
+
+    let info = write_backup_file(conn, data_dir)?;
+    let next_run_at = format_utc(next_run_after(
+        now,
+        schedule.frequency,
+        schedule.custom_days,
+    )?);
+    let now_iso = audit::now_iso();
+    conn.execute(
+        "UPDATE backup_schedule
+         SET last_run_at = ?1, last_backup_filename = ?2, next_run_at = ?3,
+             updated_at = ?4
+         WHERE id = 1",
+        params![now_iso, info.filename, next_run_at, now_iso],
+    )?;
+    audit::record(
+        conn,
+        None,
+        "BACKUP_DATABASE_AUTO",
+        None,
+        format!(
+            "Sauvegarde automatique planifiée : « {} » ({} octets) — {}",
+            info.filename,
+            info.size_bytes,
+            schedule_description(true, schedule.frequency, schedule.custom_days)
+        ),
+    )?;
+    Ok(Some(info))
+}
+
+// ---------------------------------------------------------------------------
 // Commandes Tauri (mode desktop)
 // ---------------------------------------------------------------------------
 
@@ -309,6 +539,29 @@ pub fn delete_backup_command(filename: String, state: State<'_, AppState>) -> Re
     delete_backup(&conn, &state.data_dir, &filename, &admin)
 }
 
+#[tauri::command]
+pub fn get_backup_schedule_command(state: State<'_, AppState>) -> Result<BackupSchedule, AppError> {
+    let conn = state
+        .conn
+        .lock()
+        .map_err(|_| AppError::internal("État de la base indisponible."))?;
+    auth::require_admin(&conn, &state.sessions)?;
+    get_schedule(&conn)
+}
+
+#[tauri::command]
+pub fn update_backup_schedule_command(
+    payload: UpdateBackupSchedulePayload,
+    state: State<'_, AppState>,
+) -> Result<BackupSchedule, AppError> {
+    let conn = state
+        .conn
+        .lock()
+        .map_err(|_| AppError::internal("État de la base indisponible."))?;
+    let admin = auth::require_admin(&conn, &state.sessions)?;
+    update_schedule(&conn, &payload, &admin)
+}
+
 /// Copie une sauvegarde dans le dossier Téléchargements du poste desktop.
 #[tauri::command]
 pub fn export_backup_command(
@@ -346,4 +599,243 @@ pub fn export_backup_command(
 #[serde(rename_all = "camelCase")]
 pub struct BackupManifest {
     pub backups: Vec<BackupInfo>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::Role;
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        std::env::temp_dir().join(format!(
+            "atelierpro-test-{label}-{}-{nanos}",
+            std::process::id()
+        ))
+    }
+
+    fn admin_user() -> AuthUser {
+        AuthUser {
+            id: 1,
+            username: "admin".to_string(),
+            nom_complet: "Administrateur".to_string(),
+            role: Role::Admin,
+            service_id: None,
+            service_nom: None,
+            service_gestion_stock: Some(true),
+            service_gestion_reparation: Some(true),
+            actif: true,
+            created_at: audit::now_iso(),
+            must_change_password: false,
+            failed_login_attempts: 0,
+            locked_until: None,
+        }
+    }
+
+    #[test]
+    fn next_run_respects_periods_and_calendar_month() {
+        let now = DateTime::parse_from_rfc3339("2026-01-31T10:15:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        assert_eq!(
+            next_run_after(now, BackupFrequency::Weekly, None).unwrap(),
+            now + TimeDelta::days(7)
+        );
+        assert_eq!(
+            next_run_after(now, BackupFrequency::Biweekly, None).unwrap(),
+            now + TimeDelta::days(15)
+        );
+        assert_eq!(
+            format_utc(next_run_after(now, BackupFrequency::Monthly, None).unwrap()),
+            "2026-02-28T10:15:00Z"
+        );
+        assert_eq!(
+            next_run_after(now, BackupFrequency::Custom, Some(45)).unwrap(),
+            now + TimeDelta::days(45)
+        );
+        assert_eq!(
+            next_run_after(now, BackupFrequency::Custom, None)
+                .unwrap_err()
+                .code,
+            "VALIDATION"
+        );
+    }
+
+    #[test]
+    fn schedule_update_validates_and_persists() {
+        let dir = temp_dir("backup-schedule");
+        let conn = crate::db::init_at(&dir).expect("initialisation base de test");
+        let admin = admin_user();
+
+        let initial = get_schedule(&conn).expect("planification par défaut");
+        assert!(!initial.enabled);
+        assert_eq!(initial.frequency, BackupFrequency::Weekly);
+        assert!(initial.next_run_at.is_none());
+
+        for invalid in [None, Some(0), Some(-1), Some(3651)] {
+            let err = update_schedule(
+                &conn,
+                &UpdateBackupSchedulePayload {
+                    enabled: true,
+                    frequency: BackupFrequency::Custom,
+                    custom_days: invalid,
+                },
+                &admin,
+            )
+            .unwrap_err();
+            assert_eq!(err.code, "VALIDATION");
+        }
+
+        let custom_payload = UpdateBackupSchedulePayload {
+            enabled: true,
+            frequency: BackupFrequency::Custom,
+            custom_days: Some(10),
+        };
+        let custom = update_schedule(&conn, &custom_payload, &admin).expect("planification custom");
+        assert!(custom.enabled);
+        assert_eq!(custom.frequency, BackupFrequency::Custom);
+        assert_eq!(custom.custom_days, Some(10));
+        let next = custom.next_run_at.clone().expect("prochaine échéance");
+        assert!(
+            DateTime::parse_from_rfc3339(&next)
+                .unwrap()
+                .with_timezone(&Utc)
+                > Utc::now()
+        );
+
+        // Un enregistrement sans changement conserve l'échéance en cours.
+        let same = update_schedule(&conn, &custom_payload, &admin).expect("même planification");
+        assert_eq!(same.next_run_at.as_deref(), Some(next.as_str()));
+
+        let weekly = update_schedule(
+            &conn,
+            &UpdateBackupSchedulePayload {
+                enabled: true,
+                frequency: BackupFrequency::Weekly,
+                custom_days: Some(99),
+            },
+            &admin,
+        )
+        .expect("planification hebdomadaire");
+        assert_eq!(weekly.frequency, BackupFrequency::Weekly);
+        assert_eq!(weekly.custom_days, None);
+
+        let disabled = update_schedule(
+            &conn,
+            &UpdateBackupSchedulePayload {
+                enabled: false,
+                frequency: BackupFrequency::Weekly,
+                custom_days: None,
+            },
+            &admin,
+        )
+        .expect("désactivation");
+        assert!(!disabled.enabled);
+        assert!(disabled.next_run_at.is_none());
+
+        let audit_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM audit_logs WHERE action = 'UPDATE_BACKUP_SCHEDULE'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(audit_count, 4);
+
+        drop(conn);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn migration_creates_schedule_table_for_old_database() {
+        let dir = temp_dir("backup-migration");
+        let conn = crate::db::init_at(&dir).expect("initialisation base de test");
+        conn.execute_batch("DROP TABLE backup_schedule; PRAGMA user_version = 6;")
+            .unwrap();
+        crate::db::migrate_schema(&conn).expect("migration ancienne base");
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, 7);
+        let schedule = get_schedule(&conn).expect("planification par défaut après migration");
+        assert!(!schedule.enabled);
+        assert_eq!(schedule.frequency, BackupFrequency::Weekly);
+
+        drop(conn);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn due_schedule_creates_backup_once_and_reschedules() {
+        let dir = temp_dir("backup-due");
+        let conn = crate::db::init_at(&dir).expect("initialisation base de test");
+        let admin = admin_user();
+
+        update_schedule(
+            &conn,
+            &UpdateBackupSchedulePayload {
+                enabled: true,
+                frequency: BackupFrequency::Weekly,
+                custom_days: None,
+            },
+            &admin,
+        )
+        .expect("activation");
+        conn.execute(
+            "UPDATE backup_schedule SET next_run_at = '2020-01-01T00:00:00Z' WHERE id = 1",
+            [],
+        )
+        .unwrap();
+
+        let info = run_due_scheduled_backup(&conn, &dir)
+            .expect("exécution planifiée")
+            .expect("sauvegarde due");
+        assert!(validate_filename(&info.filename).is_ok());
+        assert!(backups_dir(&dir).join(&info.filename).is_file());
+
+        let schedule = get_schedule(&conn).expect("planification relue");
+        assert_eq!(
+            schedule.last_backup_filename.as_deref(),
+            Some(info.filename.as_str())
+        );
+        assert!(schedule.last_run_at.is_some());
+        let next = DateTime::parse_from_rfc3339(schedule.next_run_at.as_deref().unwrap())
+            .unwrap()
+            .with_timezone(&Utc);
+        assert!(next > Utc::now());
+
+        assert!(run_due_scheduled_backup(&conn, &dir).unwrap().is_none());
+        let auto_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM audit_logs
+                 WHERE action = 'BACKUP_DATABASE_AUTO' AND user_id IS NULL",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(auto_count, 1);
+
+        update_schedule(
+            &conn,
+            &UpdateBackupSchedulePayload {
+                enabled: false,
+                frequency: BackupFrequency::Weekly,
+                custom_days: None,
+            },
+            &admin,
+        )
+        .expect("désactivation");
+        conn.execute(
+            "UPDATE backup_schedule SET next_run_at = '2020-01-01T00:00:00Z' WHERE id = 1",
+            [],
+        )
+        .unwrap();
+        assert!(run_due_scheduled_backup(&conn, &dir).unwrap().is_none());
+
+        drop(conn);
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

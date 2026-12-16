@@ -508,3 +508,57 @@ pub struct BackupInfo {
     pub size_bytes: u64,
     pub created_at: String,
 }
+
+/// Périodicité choisie par l'administrateur pour les sauvegardes automatiques.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum BackupFrequency {
+    Weekly,
+    Biweekly,
+    Monthly,
+    Custom,
+}
+
+impl BackupFrequency {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            BackupFrequency::Weekly => "WEEKLY",
+            BackupFrequency::Biweekly => "BIWEEKLY",
+            BackupFrequency::Monthly => "MONTHLY",
+            BackupFrequency::Custom => "CUSTOM",
+        }
+    }
+
+    pub fn from_db(value: &str) -> Option<Self> {
+        match value {
+            "WEEKLY" => Some(BackupFrequency::Weekly),
+            "BIWEEKLY" => Some(BackupFrequency::Biweekly),
+            "MONTHLY" => Some(BackupFrequency::Monthly),
+            "CUSTOM" => Some(BackupFrequency::Custom),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupSchedule {
+    pub enabled: bool,
+    pub frequency: BackupFrequency,
+    /// Nombre de jours pour la périodicité personnalisée (`None` sinon).
+    pub custom_days: Option<i64>,
+    /// Prochaine échéance planifiée (RFC 3339 UTC), `None` si désactivée.
+    pub next_run_at: Option<String>,
+    pub last_run_at: Option<String>,
+    pub last_backup_filename: Option<String>,
+    pub updated_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateBackupSchedulePayload {
+    pub enabled: bool,
+    pub frequency: BackupFrequency,
+    #[serde(default)]
+    pub custom_days: Option<i64>,
+}

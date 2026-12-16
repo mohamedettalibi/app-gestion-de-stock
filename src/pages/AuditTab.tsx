@@ -224,7 +224,8 @@ export function AuditTab() {
                 <tbody className="divide-y divide-ink-50">
                   {logs.map((log) => {
                     const meta = auditActionMeta(log.action);
-                    const displayName = log.username ?? "Utilisateur supprimé";
+                    const displayName =
+                      log.username ?? (log.userId ? "Utilisateur supprimé" : "Système");
                     return (
                       <tr key={log.id} className="transition hover:bg-ink-50/50">
                         <td className="whitespace-nowrap px-5 py-3">
