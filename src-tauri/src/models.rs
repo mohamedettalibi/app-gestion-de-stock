@@ -234,58 +234,37 @@ pub struct Reparation {
     pub id: i64,
     pub service_id: i64,
     pub service_nom: String,
-    pub equipement_id: Option<i64>,
-    pub equipement_numero: Option<String>,
-    pub equipement_nom: Option<String>,
-    pub numero_reparation: String,
-    pub provenance: String,
-    pub date_reception: String,
-    pub panne_declaree: String,
-    pub nom_materiel: String,
-    pub marque: String,
-    pub modele: String,
+    pub numero_ordre: i64,
+    pub date_perception: String,
+    pub reference: String,
+    pub numero_fiche_arrivee: String,
+    pub designation_materiel: String,
     pub numero_serie: String,
-    pub quantite: i64,
     pub unite: String,
-    pub statut_reparation: String,
-    pub diagnostic_technicien: Option<String>,
-    pub travaux_effectues: Option<String>,
-    pub pieces_remplacees: Option<String>,
-    pub technicien_responsable: String,
-    pub priorite: String,
-    pub date_fin_reparation: Option<String>,
-    pub date_sortie: Option<String>,
-    pub destinataire_retour: Option<String>,
-    pub bon_sortie: Option<String>,
+    pub panne_signalee: String,
+    pub diagnostic_interne: String,
+    pub nature_intervention: Option<String>,
+    pub numero_fiche_diagnostic: String,
+    pub date_envoi: Option<String>,
+    pub situation_actuelle: Option<String>,
+    pub date_reversement: Option<String>,
+    pub reference_reversement: String,
+    pub observation: String,
     pub created_by: Option<i64>,
     pub created_by_nom: Option<String>,
     pub created_at: String,
     pub updated_at: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReparationFilters {
     pub search: Option<String>,
-    pub statut: Option<String>,
-    pub priorite: Option<String>,
+    pub situation: Option<String>,
+    pub nature: Option<String>,
     pub service_id: Option<i64>,
-    /// Période sur la date de réception (AAAA-MM-JJ, bornes incluses).
     pub date_from: Option<String>,
     pub date_to: Option<String>,
-}
-
-impl Default for ReparationFilters {
-    fn default() -> Self {
-        Self {
-            search: None,
-            statut: None,
-            priorite: None,
-            service_id: None,
-            date_from: None,
-            date_to: None,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -293,45 +272,87 @@ impl Default for ReparationFilters {
 pub struct ReparationPayload {
     pub id: Option<i64>,
     pub service_id: i64,
-    /// Lien facultatif vers un équipement du stock du même atelier.
-    pub equipement_id: Option<i64>,
-    /// Vide => numéro auto-généré pour l'atelier.
-    pub numero_reparation: Option<String>,
-    pub provenance: String,
-    pub date_reception: String,
-    pub panne_declaree: String,
-    pub nom_materiel: String,
-    pub marque: String,
-    pub modele: String,
+    pub numero_ordre: Option<i64>,
+    pub date_perception: String,
+    #[serde(default)]
+    pub reference: String,
+    #[serde(default)]
+    pub numero_fiche_arrivee: String,
+    pub designation_materiel: String,
+    #[serde(default)]
     pub numero_serie: String,
-    pub quantite: i64,
+    #[serde(default)]
     pub unite: String,
-    pub technicien_responsable: String,
-    pub priorite: String,
-    pub diagnostic_technicien: Option<String>,
-    pub travaux_effectues: Option<String>,
-    pub pieces_remplacees: Option<String>,
+    #[serde(default)]
+    pub panne_signalee: String,
+    #[serde(default)]
+    pub diagnostic_interne: String,
+    pub nature_intervention: Option<String>,
+    #[serde(default)]
+    pub numero_fiche_diagnostic: String,
+    pub date_envoi: Option<String>,
+    pub situation_actuelle: Option<String>,
+    pub date_reversement: Option<String>,
+    #[serde(default)]
+    pub reference_reversement: String,
+    #[serde(default)]
+    pub observation: String,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ReparationStatutPayload {
-    pub id: i64,
-    pub statut: String,
-    pub diagnostic_technicien: Option<String>,
-    pub travaux_effectues: Option<String>,
-    pub pieces_remplacees: Option<String>,
-    pub date_fin_reparation: Option<String>,
+pub struct ReparationImportIssue {
+    pub row: i64,
+    pub message: String,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ReparationExpeditionPayload {
-    pub id: i64,
-    pub date_sortie: String,
-    pub destinataire_retour: Option<String>,
-    pub bon_sortie: String,
-    pub date_fin_reparation: Option<String>,
+pub struct ReparationImportPreviewRow {
+    pub numero_ordre: Option<i64>,
+    pub date_perception: String,
+    pub reference: String,
+    pub numero_fiche_arrivee: String,
+    pub designation_materiel: String,
+    pub numero_serie: String,
+    pub unite: String,
+    pub panne_signalee: String,
+    pub diagnostic_interne: String,
+    pub nature_intervention: Option<String>,
+    pub numero_fiche_diagnostic: String,
+    pub date_envoi: Option<String>,
+    pub situation_actuelle: Option<String>,
+    pub date_reversement: Option<String>,
+    pub reference_reversement: String,
+    pub observation: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReparationImportPreview {
+    pub file_name: String,
+    pub service_id: i64,
+    pub service_nom: String,
+    pub columns_detected: Vec<String>,
+    pub total_rows: i64,
+    pub valid_rows: i64,
+    pub duplicate_rows: i64,
+    pub error_rows: i64,
+    pub errors: Vec<ReparationImportIssue>,
+    pub duplicates: Vec<ReparationImportIssue>,
+    pub rows: Vec<ReparationImportPreviewRow>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReparationImportReport {
+    pub service_id: i64,
+    pub total_rows: i64,
+    pub imported: i64,
+    pub skipped_duplicates: i64,
+    pub skipped_errors: i64,
+    pub errors: Vec<ReparationImportIssue>,
+    pub duplicates: Vec<ReparationImportIssue>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -368,33 +389,25 @@ pub struct ReparationServiceStats {
     pub service_id: i64,
     pub nom: String,
     pub total: i64,
-    pub en_attente_diagnostic: i64,
-    pub en_cours_reparation: i64,
-    pub en_attente_pieces: i64,
     pub repare: i64,
-    pub irreparable: i64,
-    pub expedie: i64,
-    pub urgentes: i64,
-    pub pretes_expedition: i64,
+    pub non_repare: i64,
+    pub instance: i64,
+    pub reforme: i64,
+    pub en_cours: i64,
     pub taux_reparation: f64,
-    pub delai_moyen_jours: f64,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReparationStats {
     pub total: i64,
-    pub en_attente_diagnostic: i64,
-    pub en_cours_reparation: i64,
-    pub en_attente_pieces: i64,
     pub repare: i64,
-    pub irreparable: i64,
-    pub expedie: i64,
-    pub urgentes: i64,
-    pub pretes_expedition: i64,
+    pub non_repare: i64,
+    pub instance: i64,
+    pub reforme: i64,
+    pub en_cours: i64,
     pub taux_reparation: f64,
-    pub delai_moyen_jours: f64,
-    pub par_statut: Vec<ReparationStatutRepartition>,
+    pub par_situation: Vec<ReparationStatutRepartition>,
     pub services: Vec<ReparationServiceStats>,
 }
 
@@ -408,8 +421,6 @@ pub struct CreateUserPayload {
     pub service_id: Option<i64>,
     #[serde(default = "default_true")]
     pub actif: bool,
-    /// Par défaut, le titulaire doit changer son mot de passe à la première
-    /// connexion. L'administrateur peut désactiver cette contrainte.
     #[serde(default = "default_true")]
     pub must_change_password: bool,
 }
@@ -434,8 +445,6 @@ pub struct UpdateUserPayload {
 pub struct ResetPasswordPayload {
     pub id: i64,
     pub password: String,
-    /// Par défaut, le titulaire devra changer ce mot de passe à sa prochaine
-    /// connexion. L'administrateur peut autoriser une connexion immédiate.
     #[serde(default = "default_true")]
     pub must_change_password: bool,
 }

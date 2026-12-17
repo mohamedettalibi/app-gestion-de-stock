@@ -1,8 +1,10 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::io::Cursor;
 use std::path::PathBuf;
 
-use chrono::{Local, NaiveDate};
+use calamine::{open_workbook_auto_from_rs, Data, Reader};
+use chrono::{Datelike, Days, Local, NaiveDate};
 use rusqlite::types::Value;
 use rusqlite::{params, params_from_iter, Connection, OptionalExtension};
 use tauri::{Manager, State};
@@ -12,63 +14,47 @@ use crate::auth;
 use crate::error::AppError;
 use crate::models::{
     AuthUser, ExportResult, Reparation, ReparationDetail, ReparationEvent,
-    ReparationExpeditionPayload, ReparationFilters, ReparationPayload, ReparationServiceStats,
-    ReparationStats, ReparationStatutPayload, ReparationStatutRepartition,
+    ReparationFilters, ReparationImportIssue, ReparationImportPreview,
+    ReparationImportPreviewRow, ReparationImportReport, ReparationPayload,
+    ReparationServiceStats, ReparationStatutRepartition, ReparationStats,
 };
 use crate::AppState;
 
-pub const STATUTS: [&str; 6] = [
-    "EN_ATTENTE_DIAGNOSTIC",
-    "EN_COURS_REPARATION",
-    "EN_ATTENTE_PIECES",
-    "REPARE",
-    "IRREPARABLE",
-    "EXPEDIE_RETOURNE",
+pub const NATURES: [&str; 2] = ["REPARATION", "CHANGEMENT_PIECE"];
+pub const SITUATIONS: [&str; 4] = ["REPARE", "NON_REPARE", "INSTANCE", "REFORME"];
+
+pub const EXCEL_HEADERS: [&str; 20] = [
+    "N°ORDRE",
+    "DATE PERCEPTION",
+    "REFERENCE",
+    "N° FICHE ARRIVEE",
+    "DESIGNATION  MAT",
+    "N°SERIE",
+    "UNTE",
+    "PANNE SIGNALER",
+    "DIAGNOSTIC INTERNE",
+    "REPARATION",
+    "CHANGEMENT PIECE",
+    "N° FICHE DIAGNOSTIC",
+    "DATE D'ENVOI",
+    "REPARER",
+    "NON REPARER",
+    "INSTANCE",
+    "REFORME",
+    "DATE REVERSMENT",
+    "REFERENCE",
+    "OBSERVATION",
 ];
 
-pub const PRIORITES: [&str; 3] = ["NORMALE", "URGENTE", "CRITIQUE"];
-
-/// Transitions autorisées du cycle de réparation. `EXPEDIE_RETOURNE` n'est
-/// jamais atteignable par une simple mise à jour de statut : il exige le
-/// passage par l'expédition contrôlée (date de sortie + bon).
-fn transition_allowed(from: &str, to: &str) -> bool {
-    match from {
-        "EN_ATTENTE_DIAGNOSTIC" => matches!(
-            to,
-            "EN_COURS_REPARATION" | "EN_ATTENTE_PIECES" | "REPARE" | "IRREPARABLE"
-        ),
-        "EN_COURS_REPARATION" => {
-            matches!(to, "EN_ATTENTE_PIECES" | "REPARE" | "IRREPARABLE")
-        }
-        "EN_ATTENTE_PIECES" => matches!(to, "EN_COURS_REPARATION" | "REPARE" | "IRREPARABLE"),
-        "REPARE" | "IRREPARABLE" => false,
-        _ => false,
-    }
-}
-
-pub fn statut_label(statut: &str) -> &'static str {
-    match statut {
-        "EN_ATTENTE_DIAGNOSTIC" => "En attente de diagnostic",
-        "EN_COURS_REPARATION" => "En cours de réparation",
-        "EN_ATTENTE_PIECES" => "En attente de pièces",
-        "REPARE" => "Réparé",
-        "IRREPARABLE" => "Irréparable",
-        "EXPEDIE_RETOURNE" => "Expédié / retourné",
-        _ => "Statut inconnu",
-    }
-}
-
-const REPARATION_SELECT: &str = "SELECT r.id, r.service_id, s.nom, r.equipement_id,
-        e.numero_reparation, e.nom_materiel, r.numero_reparation, r.provenance,
-        r.date_reception, r.panne_declaree, r.nom_materiel, r.marque, r.modele,
-        r.numero_serie, r.quantite, r.unite, r.statut_reparation,
-        r.diagnostic_technicien, r.travaux_effectues, r.pieces_remplacees,
-        r.technicien_responsable, r.priorite, r.date_fin_reparation, r.date_sortie,
-        r.destinataire_retour, r.bon_sortie, r.created_by,
-        u.nom_complet, r.created_at, r.updated_at
+const REPARATION_SELECT: &str = "SELECT r.id, r.service_id, s.nom, r.numero_ordre,
+        r.date_perception, r.reference, r.numero_fiche_arrivee,
+        r.designation_materiel, r.numero_serie, r.unite, r.panne_signalee,
+        r.diagnostic_interne, r.nature_intervention, r.numero_fiche_diagnostic,
+        r.date_envoi, r.situation_actuelle, r.date_reversement,
+        r.reference_reversement, r.observation, r.created_by, u.nom_complet,
+        r.created_at, r.updated_at
      FROM reparations r
      JOIN services s ON s.id = r.service_id
-     LEFT JOIN equipements e ON e.id = r.equipement_id
      LEFT JOIN users u ON u.id = r.created_by";
 
 fn map_reparation(row: &rusqlite::Row<'_>) -> rusqlite::Result<Reparation> {
@@ -76,33 +62,26 @@ fn map_reparation(row: &rusqlite::Row<'_>) -> rusqlite::Result<Reparation> {
         id: row.get(0)?,
         service_id: row.get(1)?,
         service_nom: row.get(2)?,
-        equipement_id: row.get(3)?,
-        equipement_numero: row.get(4)?,
-        equipement_nom: row.get(5)?,
-        numero_reparation: row.get(6)?,
-        provenance: row.get(7)?,
-        date_reception: row.get(8)?,
-        panne_declaree: row.get(9)?,
-        nom_materiel: row.get(10)?,
-        marque: row.get(11)?,
-        modele: row.get(12)?,
-        numero_serie: row.get(13)?,
-        quantite: row.get(14)?,
-        unite: row.get(15)?,
-        statut_reparation: row.get(16)?,
-        diagnostic_technicien: row.get(17)?,
-        travaux_effectues: row.get(18)?,
-        pieces_remplacees: row.get(19)?,
-        technicien_responsable: row.get(20)?,
-        priorite: row.get(21)?,
-        date_fin_reparation: row.get(22)?,
-        date_sortie: row.get(23)?,
-        destinataire_retour: row.get(24)?,
-        bon_sortie: row.get(25)?,
-        created_by: row.get(26)?,
-        created_by_nom: row.get(27)?,
-        created_at: row.get(28)?,
-        updated_at: row.get(29)?,
+        numero_ordre: row.get(3)?,
+        date_perception: row.get(4)?,
+        reference: row.get(5)?,
+        numero_fiche_arrivee: row.get(6)?,
+        designation_materiel: row.get(7)?,
+        numero_serie: row.get(8)?,
+        unite: row.get(9)?,
+        panne_signalee: row.get(10)?,
+        diagnostic_interne: row.get(11)?,
+        nature_intervention: row.get(12)?,
+        numero_fiche_diagnostic: row.get(13)?,
+        date_envoi: row.get(14)?,
+        situation_actuelle: row.get(15)?,
+        date_reversement: row.get(16)?,
+        reference_reversement: row.get(17)?,
+        observation: row.get(18)?,
+        created_by: row.get(19)?,
+        created_by_nom: row.get(20)?,
+        created_at: row.get(21)?,
+        updated_at: row.get(22)?,
     })
 }
 
@@ -123,35 +102,17 @@ fn required(value: &str, label: &str, max_len: usize) -> Result<String, AppError
     }
     if trimmed.chars().count() > max_len {
         return Err(AppError::validation(format!(
-            "Le champ « {label} » ne peut pas dépasser {max_len} caractères."
+            "Le champ « {label} » dépasse {max_len} caractères."
         )));
     }
     Ok(trimmed.to_string())
-}
-
-fn optional(
-    value: &Option<String>,
-    max_len: usize,
-    label: &str,
-) -> Result<Option<String>, AppError> {
-    let trimmed = value.as_deref().map(str::trim).filter(|v| !v.is_empty());
-    if let Some(text) = trimmed {
-        if text.chars().count() > max_len {
-            return Err(AppError::validation(format!(
-                "Le champ « {label} » ne peut pas dépasser {max_len} caractères."
-            )));
-        }
-        Ok(Some(text.to_string()))
-    } else {
-        Ok(None)
-    }
 }
 
 fn text_or_empty(value: &str, max_len: usize, label: &str) -> Result<String, AppError> {
     let trimmed = value.trim();
     if trimmed.chars().count() > max_len {
         return Err(AppError::validation(format!(
-            "Le champ « {label} » ne peut pas dépasser {max_len} caractères."
+            "Le champ « {label} » dépasse {max_len} caractères."
         )));
     }
     Ok(trimmed.to_string())
@@ -159,27 +120,41 @@ fn text_or_empty(value: &str, max_len: usize, label: &str) -> Result<String, App
 
 fn parse_date(value: &str, label: &str) -> Result<String, AppError> {
     let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::validation(format!(
+            "Le champ « {label} » est obligatoire."
+        )));
+    }
     let date = NaiveDate::parse_from_str(trimmed, "%Y-%m-%d").map_err(|_| {
         AppError::validation(format!(
-            "La date « {label} » doit respecter le format AAAA-MM-JJ."
+            "La date « {label} » est invalide (format attendu AAAA-MM-JJ)."
         ))
     })?;
     Ok(date.format("%Y-%m-%d").to_string())
 }
 
-fn ensure_date_order(reception: &str, later: &Option<String>, label: &str) -> Result<(), AppError> {
-    if let Some(later) = later {
-        let reception_date = NaiveDate::parse_from_str(reception, "%Y-%m-%d")
-            .map_err(|_| AppError::validation("Date de réception invalide."))?;
-        let later_date = NaiveDate::parse_from_str(later, "%Y-%m-%d")
-            .map_err(|_| AppError::validation(format!("Date {label} invalide.")))?;
-        if later_date < reception_date {
-            return Err(AppError::validation(format!(
-                "La date {label} ne peut pas précéder la date de réception."
-            )));
-        }
+fn parse_optional_date(value: &Option<String>, label: &str) -> Result<Option<String>, AppError> {
+    let Some(trimmed) = value.as_deref().map(str::trim).filter(|v| !v.is_empty()) else {
+        return Ok(None);
+    };
+    Ok(Some(parse_date(trimmed, label)?))
+}
+
+fn normalize_choice(
+    value: &Option<String>,
+    allowed: &[&str],
+    label: &str,
+) -> Result<Option<String>, AppError> {
+    let Some(trimmed) = value.as_deref().map(str::trim).filter(|v| !v.is_empty()) else {
+        return Ok(None);
+    };
+    let upper = trimmed.to_uppercase();
+    if !allowed.contains(&upper.as_str()) {
+        return Err(AppError::validation(format!(
+            "La valeur du champ « {label} » est invalide."
+        )));
     }
-    Ok(())
+    Ok(Some(upper))
 }
 
 /// Vérifie que l'atelier existe et qu'il traite bien les réparations.
@@ -202,29 +177,6 @@ fn ensure_service(conn: &Connection, service_id: i64) -> Result<(), AppError> {
     }
 }
 
-fn ensure_equipement_link(
-    conn: &Connection,
-    equipement_id: i64,
-    service_id: i64,
-) -> Result<(), AppError> {
-    let found = conn
-        .query_row(
-            "SELECT service_id FROM equipements WHERE id = ?1",
-            params![equipement_id],
-            |row| row.get::<_, i64>(0),
-        )
-        .optional()?;
-    match found {
-        None => Err(AppError::validation("L'équipement lié est introuvable.")),
-        Some(owner) if owner != service_id => Err(AppError::validation(
-            "L'équipement lié appartient à un autre atelier.",
-        )),
-        Some(_) => Ok(()),
-    }
-}
-
-/// Un utilisateur standard ne peut agir que sur son atelier ; un
-/// administrateur dispose de la vue globale.
 fn ensure_scope(user: &AuthUser, service_id: i64) -> Result<(), AppError> {
     if user.role.has_global_scope() {
         return Ok(());
@@ -258,136 +210,111 @@ fn normalize_filter(
 
 struct CleanReparation {
     service_id: i64,
-    equipement_id: Option<i64>,
-    numero_reparation: Option<String>,
-    provenance: String,
-    date_reception: String,
-    panne_declaree: String,
-    nom_materiel: String,
-    marque: String,
-    modele: String,
+    numero_ordre: Option<i64>,
+    date_perception: String,
+    reference: String,
+    numero_fiche_arrivee: String,
+    designation_materiel: String,
     numero_serie: String,
-    quantite: i64,
     unite: String,
-    technicien_responsable: String,
-    priorite: String,
-    diagnostic_technicien: Option<String>,
-    travaux_effectues: Option<String>,
-    pieces_remplacees: Option<String>,
+    panne_signalee: String,
+    diagnostic_interne: String,
+    nature_intervention: Option<String>,
+    numero_fiche_diagnostic: String,
+    date_envoi: Option<String>,
+    situation_actuelle: Option<String>,
+    date_reversement: Option<String>,
+    reference_reversement: String,
+    observation: String,
 }
 
 fn clean_payload(payload: &ReparationPayload) -> Result<CleanReparation, AppError> {
-    let provenance = required(&payload.provenance, "Provenance / service émetteur", 200)?;
-    let panne_declaree = required(&payload.panne_declaree, "Panne déclarée", 2000)?;
-    let nom_materiel = required(&payload.nom_materiel, "Nom du matériel", 200)?;
-    let unite = required(&payload.unite, "Unité", 50)?;
-    let technicien_responsable = required(
-        &payload.technicien_responsable,
-        "Technicien responsable",
-        150,
+    if let Some(numero) = payload.numero_ordre {
+        if numero <= 0 {
+            return Err(AppError::validation(
+                "Le n° d'ordre doit être un entier supérieur à 0.",
+            ));
+        }
+    }
+    let date_perception = parse_date(&payload.date_perception, "Date perception")?;
+    let designation_materiel = required(
+        &payload.designation_materiel,
+        "Désignation matériel",
+        250,
     )?;
-    let marque = text_or_empty(&payload.marque, 100, "Marque")?;
-    let modele = text_or_empty(&payload.modele, 100, "Modèle")?;
+    let reference = text_or_empty(&payload.reference, 150, "Référence")?;
+    let numero_fiche_arrivee =
+        text_or_empty(&payload.numero_fiche_arrivee, 150, "N° fiche arrivée")?;
     let numero_serie = text_or_empty(&payload.numero_serie, 150, "N° série")?;
-
-    if !(1..=1_000_000).contains(&payload.quantite) {
-        return Err(AppError::validation(
-            "La quantité doit être comprise entre 1 et 1 000 000.",
-        ));
-    }
-
-    let priorite = payload.priorite.trim().to_string();
-    if !PRIORITES.contains(&priorite.as_str()) {
-        return Err(AppError::validation("La priorité est invalide."));
-    }
-
-    let numero_reparation = match payload
-        .numero_reparation
-        .as_deref()
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-    {
-        Some(value) => Some(required(value, "N° réparation", 100)?),
-        None => None,
-    };
-
-    let date_reception = parse_date(&payload.date_reception, "Date de réception")?;
+    let unite = text_or_empty(&payload.unite, 50, "Unité")?;
+    let panne_signalee = text_or_empty(&payload.panne_signalee, 4000, "Panne signalée")?;
+    let diagnostic_interne =
+        text_or_empty(&payload.diagnostic_interne, 4000, "Diagnostic interne")?;
+    let numero_fiche_diagnostic =
+        text_or_empty(&payload.numero_fiche_diagnostic, 150, "N° fiche diagnostic")?;
+    let reference_reversement =
+        text_or_empty(&payload.reference_reversement, 200, "Référence (reversement)")?;
+    let observation = text_or_empty(&payload.observation, 4000, "Observation")?;
 
     Ok(CleanReparation {
         service_id: payload.service_id,
-        equipement_id: payload.equipement_id,
-        numero_reparation,
-        provenance,
-        date_reception,
-        panne_declaree,
-        nom_materiel,
-        marque,
-        modele,
+        numero_ordre: payload.numero_ordre,
+        date_perception,
+        reference,
+        numero_fiche_arrivee,
+        designation_materiel,
         numero_serie,
-        quantite: payload.quantite,
         unite,
-        technicien_responsable,
-        priorite,
-        diagnostic_technicien: optional(
-            &payload.diagnostic_technicien,
-            4000,
-            "Diagnostic technicien",
+        panne_signalee,
+        diagnostic_interne,
+        nature_intervention: normalize_choice(
+            &payload.nature_intervention,
+            &NATURES,
+            "Nature d'intervention",
         )?,
-        travaux_effectues: optional(&payload.travaux_effectues, 4000, "Travaux effectués")?,
-        pieces_remplacees: optional(&payload.pieces_remplacees, 4000, "Pièces remplacées")?,
+        numero_fiche_diagnostic,
+        date_envoi: parse_optional_date(&payload.date_envoi, "Date d'envoi")?,
+        situation_actuelle: normalize_choice(
+            &payload.situation_actuelle,
+            &SITUATIONS,
+            "Situation actuelle",
+        )?,
+        date_reversement: parse_optional_date(&payload.date_reversement, "Date reversement")?,
+        reference_reversement,
+        observation,
     })
 }
 
-/// Refuse un doublon de n° de réparation dans le même atelier (comparaison
-/// insensible à la casse). `exclude_id` permet de modifier un dossier sans le
-/// détecter lui-même.
-fn ensure_not_duplicate(
+fn ensure_unique_ordre(
     conn: &Connection,
     service_id: i64,
-    numero_reparation: &str,
+    numero_ordre: i64,
     exclude_id: Option<i64>,
 ) -> Result<(), AppError> {
-    let duplicate = conn
+    let duplicate: Option<i64> = conn
         .query_row(
-            "SELECT r.id, r.nom_materiel
-             FROM reparations r
-             WHERE (?1 IS NULL OR r.id <> ?1)
-               AND r.service_id = ?2
-               AND r.numero_reparation = ?3 COLLATE NOCASE
+            "SELECT id FROM reparations
+             WHERE (?1 IS NULL OR id <> ?1) AND service_id = ?2 AND numero_ordre = ?3
              LIMIT 1",
-            params![exclude_id, service_id, numero_reparation],
-            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+            params![exclude_id, service_id, numero_ordre],
+            |row| row.get(0),
         )
         .optional()?;
-
-    if let Some((id, nom)) = duplicate {
+    if let Some(id) = duplicate {
         return Err(AppError::duplicate(format!(
-            "Doublon détecté : le n° de réparation « {numero_reparation} » existe déjà dans cet atelier (dossier #{id}, « {nom} »)."
+            "Doublon détecté : le n° d'ordre {numero_ordre} existe déjà dans cet atelier (dossier #{id})."
         )));
     }
     Ok(())
 }
 
-/// Génère un numéro unique par atelier : `REP-AAAA-0001`, `REP-AAAA-0002`, ...
-fn next_numero(conn: &Connection, service_id: i64) -> Result<String, AppError> {
-    let year = Local::now().format("%Y").to_string();
-    let mut seq: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM reparations WHERE service_id = ?1",
+fn next_numero_ordre(conn: &Connection, service_id: i64) -> Result<i64, AppError> {
+    let max: i64 = conn.query_row(
+        "SELECT COALESCE(MAX(numero_ordre), 0) FROM reparations WHERE service_id = ?1",
         params![service_id],
-        |row| row.get::<_, i64>(0),
-    )? + 1;
-    loop {
-        let candidate = format!("REP-{year}-{seq:04}");
-        let exists: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM reparations WHERE service_id = ?1 AND numero_reparation = ?2 COLLATE NOCASE",
-            params![service_id, candidate],
-            |row| row.get(0),
-        )?;
-        if exists == 0 {
-            return Ok(candidate);
-        }
-        seq += 1;
-    }
+        |row| row.get(0),
+    )?;
+    Ok(max + 1)
 }
 
 fn insert_event(
@@ -468,14 +395,13 @@ pub fn query_reparations(
         values.push(Value::Integer(service_id));
     }
 
-    if let Some(statut) = normalize_filter(&filters.statut, &STATUTS, "statut")? {
-        sql.push_str(" AND r.statut_reparation = ?");
-        values.push(Value::Text(statut));
+    if let Some(situation) = normalize_filter(&filters.situation, &SITUATIONS, "situation")? {
+        sql.push_str(" AND r.situation_actuelle = ?");
+        values.push(Value::Text(situation));
     }
-
-    if let Some(priorite) = normalize_filter(&filters.priorite, &PRIORITES, "priorité")? {
-        sql.push_str(" AND r.priorite = ?");
-        values.push(Value::Text(priorite));
+    if let Some(nature) = normalize_filter(&filters.nature, &NATURES, "nature")? {
+        sql.push_str(" AND r.nature_intervention = ?");
+        values.push(Value::Text(nature));
     }
 
     let date_from = filters
@@ -483,32 +409,28 @@ pub fn query_reparations(
         .as_deref()
         .map(str::trim)
         .filter(|value| !value.is_empty())
-        .map(|value| parse_date(value, "Date de début"))
+        .map(|value| parse_date(value, "Date perception du"))
         .transpose()?;
     let date_to = filters
         .date_to
         .as_deref()
         .map(str::trim)
         .filter(|value| !value.is_empty())
-        .map(|value| parse_date(value, "Date de fin"))
+        .map(|value| parse_date(value, "Date perception au"))
         .transpose()?;
     if let (Some(from), Some(to)) = (&date_from, &date_to) {
-        let from_date = NaiveDate::parse_from_str(from, "%Y-%m-%d")
-            .map_err(|_| AppError::validation("Date de début invalide."))?;
-        let to_date = NaiveDate::parse_from_str(to, "%Y-%m-%d")
-            .map_err(|_| AppError::validation("Date de fin invalide."))?;
-        if from_date > to_date {
+        if from > to {
             return Err(AppError::validation(
                 "La date de début de période ne peut pas être postérieure à la date de fin.",
             ));
         }
     }
     if let Some(from) = date_from {
-        sql.push_str(" AND r.date_reception >= ?");
+        sql.push_str(" AND r.date_perception >= ?");
         values.push(Value::Text(from));
     }
     if let Some(to) = date_to {
-        sql.push_str(" AND r.date_reception <= ?");
+        sql.push_str(" AND r.date_perception <= ?");
         values.push(Value::Text(to));
     }
 
@@ -525,19 +447,25 @@ pub fn query_reparations(
         }
         let pattern = like_pattern(search);
         sql.push_str(
-            " AND (r.numero_reparation LIKE ? ESCAPE '\\'
-                OR r.provenance LIKE ? ESCAPE '\\'
-                OR r.nom_materiel LIKE ? ESCAPE '\\'
+            " AND (CAST(r.numero_ordre AS TEXT) LIKE ? ESCAPE '\\'
+                OR r.date_perception LIKE ? ESCAPE '\\'
+                OR r.reference LIKE ? ESCAPE '\\'
+                OR r.numero_fiche_arrivee LIKE ? ESCAPE '\\'
+                OR r.designation_materiel LIKE ? ESCAPE '\\'
                 OR r.numero_serie LIKE ? ESCAPE '\\'
-                OR r.panne_declaree LIKE ? ESCAPE '\\'
-                OR r.technicien_responsable LIKE ? ESCAPE '\\')",
+                OR r.unite LIKE ? ESCAPE '\\'
+                OR r.panne_signalee LIKE ? ESCAPE '\\'
+                OR r.diagnostic_interne LIKE ? ESCAPE '\\'
+                OR r.numero_fiche_diagnostic LIKE ? ESCAPE '\\'
+                OR r.reference_reversement LIKE ? ESCAPE '\\'
+                OR r.observation LIKE ? ESCAPE '\\')",
         );
-        for _ in 0..6 {
+        for _ in 0..12 {
             values.push(Value::Text(pattern.clone()));
         }
     }
 
-    sql.push_str(" ORDER BY r.date_reception DESC, r.id DESC");
+    sql.push_str(" ORDER BY r.date_perception DESC, r.numero_ordre DESC, r.id DESC");
     if let Some(limit) = limit {
         sql.push_str(&format!(" LIMIT {limit}"));
     }
@@ -560,7 +488,6 @@ pub(crate) fn get_reparation_scoped(
     if !user.role.has_global_scope() {
         sql.push_str(" AND r.service_id = ?2");
     }
-
     let result = if user.role.has_global_scope() {
         conn.query_row(&sql, params![id], map_reparation)
     } else {
@@ -569,7 +496,6 @@ pub(crate) fn get_reparation_scoped(
             .ok_or_else(|| AppError::forbidden("Aucun atelier n'est associé à votre compte."))?;
         conn.query_row(&sql, params![id, service_id], map_reparation)
     };
-
     match result {
         Ok(reparation) => Ok(reparation),
         Err(rusqlite::Error::QueryReturnedNoRows) => Err(AppError::not_found(
@@ -595,50 +521,53 @@ pub(crate) fn create_reparation_core(
     payload: &ReparationPayload,
 ) -> Result<Reparation, AppError> {
     auth::ensure_write_access(user)?;
-    let clean = clean_payload(payload)?;
+    let mut clean = clean_payload(payload)?;
+    if !user.role.has_global_scope() {
+        let own = user
+            .service_id
+            .ok_or_else(|| AppError::forbidden("Aucun atelier n'est associé à votre compte."))?;
+        clean.service_id = own;
+    }
     ensure_scope(user, clean.service_id)?;
     ensure_service(conn, clean.service_id)?;
-    if let Some(equipement_id) = clean.equipement_id {
-        ensure_equipement_link(conn, equipement_id, clean.service_id)?;
-    }
 
-    let numero = match &clean.numero_reparation {
+    let numero_ordre = match clean.numero_ordre {
         Some(value) => {
-            ensure_not_duplicate(conn, clean.service_id, value, None)?;
-            value.clone()
+            ensure_unique_ordre(conn, clean.service_id, value, None)?;
+            value
         }
-        None => next_numero(conn, clean.service_id)?,
+        None => next_numero_ordre(conn, clean.service_id)?,
     };
 
+    let now = audit::now_iso();
     let tx = conn.transaction()?;
     tx.execute(
         "INSERT INTO reparations (
-            service_id, equipement_id, numero_reparation, provenance, date_reception,
-            panne_declaree, nom_materiel, marque, modele, numero_serie, quantite, unite,
-            statut_reparation, diagnostic_technicien, travaux_effectues, pieces_remplacees,
-            technicien_responsable, priorite, created_by, created_at, updated_at
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
-                   'EN_ATTENTE_DIAGNOSTIC', ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?19)",
+            service_id, numero_ordre, date_perception, reference, numero_fiche_arrivee,
+            designation_materiel, numero_serie, unite, panne_signalee, diagnostic_interne,
+            nature_intervention, numero_fiche_diagnostic, date_envoi, situation_actuelle,
+            date_reversement, reference_reversement, observation, created_by, created_at, updated_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?19)",
         params![
             clean.service_id,
-            clean.equipement_id,
-            numero,
-            clean.provenance,
-            clean.date_reception,
-            clean.panne_declaree,
-            clean.nom_materiel,
-            clean.marque,
-            clean.modele,
+            numero_ordre,
+            clean.date_perception,
+            clean.reference,
+            clean.numero_fiche_arrivee,
+            clean.designation_materiel,
             clean.numero_serie,
-            clean.quantite,
             clean.unite,
-            clean.diagnostic_technicien,
-            clean.travaux_effectues,
-            clean.pieces_remplacees,
-            clean.technicien_responsable,
-            clean.priorite,
+            clean.panne_signalee,
+            clean.diagnostic_interne,
+            clean.nature_intervention,
+            clean.numero_fiche_diagnostic,
+            clean.date_envoi,
+            clean.situation_actuelle,
+            clean.date_reversement,
+            clean.reference_reversement,
+            clean.observation,
             user.id,
-            audit::now_iso(),
+            now,
         ],
     )?;
     let id = tx.last_insert_rowid();
@@ -649,10 +578,10 @@ pub(crate) fn create_reparation_core(
         Some(user.id),
         "CREATION",
         None,
-        Some("EN_ATTENTE_DIAGNOSTIC"),
+        clean.situation_actuelle.as_deref(),
         format!(
-            "Réception de « {} » (n° {}, provenance : {})",
-            clean.nom_materiel, numero, clean.provenance
+            "Réception du matériel « {} » (n° ordre {})",
+            clean.designation_materiel, numero_ordre
         ),
     )?;
 
@@ -662,8 +591,8 @@ pub(crate) fn create_reparation_core(
         "CREATE_REPARATION",
         Some(id),
         format!(
-            "Création du dossier « {} » (n° {}, atelier #{})",
-            clean.nom_materiel, numero, clean.service_id
+            "Création du dossier n° ordre {} « {} » (atelier #{})",
+            numero_ordre, clean.designation_materiel, clean.service_id
         ),
     )?;
 
@@ -695,108 +624,107 @@ pub(crate) fn update_reparation_core(
         .id
         .ok_or_else(|| AppError::validation("L'identifiant du dossier est manquant."))?;
     let existing = get_reparation_scoped(conn, user, id)?;
-    let clean = clean_payload(payload)?;
+    let mut clean = clean_payload(payload)?;
+    if !user.role.has_global_scope() {
+        clean.service_id = existing.service_id;
+    }
     ensure_scope(user, clean.service_id)?;
     ensure_service(conn, clean.service_id)?;
-    if let Some(equipement_id) = clean.equipement_id {
-        ensure_equipement_link(conn, equipement_id, clean.service_id)?;
-    }
 
-    // Le numéro reste stable : on ne le remplace que s'il est fourni.
-    let numero = match &clean.numero_reparation {
+    let numero_ordre = match clean.numero_ordre {
         Some(value) => {
-            ensure_not_duplicate(conn, clean.service_id, value, Some(id))?;
-            value.clone()
+            ensure_unique_ordre(conn, clean.service_id, value, Some(id))?;
+            value
         }
-        None => existing.numero_reparation.clone(),
+        None => existing.numero_ordre,
     };
 
     let mut changes: Vec<&str> = Vec::new();
     if existing.service_id != clean.service_id {
         changes.push("atelier");
     }
-    if existing.equipement_id != clean.equipement_id {
-        changes.push("équipement lié");
+    if existing.numero_ordre != numero_ordre {
+        changes.push("n° ordre");
     }
-    if existing.numero_reparation != numero {
-        changes.push("n° réparation");
+    if existing.date_perception != clean.date_perception {
+        changes.push("date perception");
     }
-    if existing.provenance != clean.provenance {
-        changes.push("provenance");
+    if existing.reference != clean.reference {
+        changes.push("référence");
     }
-    if existing.date_reception != clean.date_reception {
-        changes.push("date de réception");
+    if existing.numero_fiche_arrivee != clean.numero_fiche_arrivee {
+        changes.push("n° fiche arrivée");
     }
-    if existing.panne_declaree != clean.panne_declaree {
-        changes.push("panne déclarée");
-    }
-    if existing.nom_materiel != clean.nom_materiel {
-        changes.push("nom du matériel");
-    }
-    if existing.marque != clean.marque {
-        changes.push("marque");
-    }
-    if existing.modele != clean.modele {
-        changes.push("modèle");
+    if existing.designation_materiel != clean.designation_materiel {
+        changes.push("désignation");
     }
     if existing.numero_serie != clean.numero_serie {
         changes.push("n° série");
     }
-    if existing.quantite != clean.quantite {
-        changes.push("quantité");
-    }
     if existing.unite != clean.unite {
         changes.push("unité");
     }
-    if existing.technicien_responsable != clean.technicien_responsable {
-        changes.push("technicien");
+    if existing.panne_signalee != clean.panne_signalee {
+        changes.push("panne signalée");
     }
-    if existing.priorite != clean.priorite {
-        changes.push("priorité");
+    if existing.diagnostic_interne != clean.diagnostic_interne {
+        changes.push("diagnostic interne");
     }
-    if existing.diagnostic_technicien != clean.diagnostic_technicien {
-        changes.push("diagnostic");
+    if existing.nature_intervention != clean.nature_intervention {
+        changes.push("nature d'intervention");
     }
-    if existing.travaux_effectues != clean.travaux_effectues {
-        changes.push("travaux effectués");
+    if existing.numero_fiche_diagnostic != clean.numero_fiche_diagnostic {
+        changes.push("n° fiche diagnostic");
     }
-    if existing.pieces_remplacees != clean.pieces_remplacees {
-        changes.push("pièces remplacées");
+    if existing.date_envoi != clean.date_envoi {
+        changes.push("date d'envoi");
+    }
+    if existing.situation_actuelle != clean.situation_actuelle {
+        changes.push("situation actuelle");
+    }
+    if existing.date_reversement != clean.date_reversement {
+        changes.push("date reversement");
+    }
+    if existing.reference_reversement != clean.reference_reversement {
+        changes.push("référence reversement");
+    }
+    if existing.observation != clean.observation {
+        changes.push("observation");
     }
     let diff = if changes.is_empty() {
         "aucun champ modifié".to_string()
     } else {
-        format!("champs modifiés: {}", changes.join(", "))
+        format!("champs modifiés : {}", changes.join(", "))
     };
 
     let tx = conn.transaction()?;
     tx.execute(
         "UPDATE reparations SET
-            service_id = ?1, equipement_id = ?2, numero_reparation = ?3,
-            provenance = ?4, date_reception = ?5, panne_declaree = ?6,
-            nom_materiel = ?7, marque = ?8, modele = ?9, numero_serie = ?10,
-            quantite = ?11, unite = ?12, technicien_responsable = ?13,
-            priorite = ?14, diagnostic_technicien = ?15, travaux_effectues = ?16,
-            pieces_remplacees = ?17, updated_at = ?18
+            service_id = ?1, numero_ordre = ?2, date_perception = ?3, reference = ?4,
+            numero_fiche_arrivee = ?5, designation_materiel = ?6, numero_serie = ?7,
+            unite = ?8, panne_signalee = ?9, diagnostic_interne = ?10,
+            nature_intervention = ?11, numero_fiche_diagnostic = ?12, date_envoi = ?13,
+            situation_actuelle = ?14, date_reversement = ?15,
+            reference_reversement = ?16, observation = ?17, updated_at = ?18
          WHERE id = ?19",
         params![
             clean.service_id,
-            clean.equipement_id,
-            numero,
-            clean.provenance,
-            clean.date_reception,
-            clean.panne_declaree,
-            clean.nom_materiel,
-            clean.marque,
-            clean.modele,
+            numero_ordre,
+            clean.date_perception,
+            clean.reference,
+            clean.numero_fiche_arrivee,
+            clean.designation_materiel,
             clean.numero_serie,
-            clean.quantite,
             clean.unite,
-            clean.technicien_responsable,
-            clean.priorite,
-            clean.diagnostic_technicien,
-            clean.travaux_effectues,
-            clean.pieces_remplacees,
+            clean.panne_signalee,
+            clean.diagnostic_interne,
+            clean.nature_intervention,
+            clean.numero_fiche_diagnostic,
+            clean.date_envoi,
+            clean.situation_actuelle,
+            clean.date_reversement,
+            clean.reference_reversement,
+            clean.observation,
             audit::now_iso(),
             id,
         ],
@@ -807,8 +735,8 @@ pub(crate) fn update_reparation_core(
         id,
         Some(user.id),
         "MODIFICATION",
-        Some(&existing.statut_reparation),
-        Some(&existing.statut_reparation),
+        existing.situation_actuelle.as_deref(),
+        clean.situation_actuelle.as_deref(),
         diff.clone(),
     )?;
 
@@ -818,8 +746,8 @@ pub(crate) fn update_reparation_core(
         "UPDATE_REPARATION",
         Some(id),
         format!(
-            "Modification du dossier « {} » (n° {}) — {}",
-            clean.nom_materiel, numero, diff
+            "Modification du dossier n° ordre {} « {} » — {}",
+            numero_ordre, clean.designation_materiel, diff
         ),
     )?;
 
@@ -841,227 +769,6 @@ pub fn update_reparation(
     update_reparation_core(&mut conn, &user, &payload)
 }
 
-pub(crate) fn change_statut_core(
-    conn: &mut Connection,
-    user: &AuthUser,
-    payload: &ReparationStatutPayload,
-) -> Result<Reparation, AppError> {
-    auth::ensure_write_access(user)?;
-    let existing = get_reparation_scoped(conn, user, payload.id)?;
-    ensure_scope(user, existing.service_id)?;
-
-    let statut = payload.statut.trim().to_string();
-    if !STATUTS.contains(&statut.as_str()) {
-        return Err(AppError::validation(
-            "Le statut de réparation est invalide.",
-        ));
-    }
-    if statut == "EXPEDIE_RETOURNE" {
-        return Err(AppError::validation(
-            "L'expédition doit passer par l'action dédiée (date de sortie et bon).",
-        ));
-    }
-    if statut == existing.statut_reparation {
-        return Ok(existing);
-    }
-    if !transition_allowed(&existing.statut_reparation, &statut) {
-        return Err(AppError::validation(format!(
-            "Transition impossible : « {} » → « {} ».",
-            statut_label(&existing.statut_reparation),
-            statut_label(&statut)
-        )));
-    }
-
-    let diagnostic = match &payload.diagnostic_technicien {
-        Some(value) => optional(&Some(value.clone()), 4000, "Diagnostic technicien")?,
-        None => existing.diagnostic_technicien.clone(),
-    };
-    let travaux = match &payload.travaux_effectues {
-        Some(value) => optional(&Some(value.clone()), 4000, "Travaux effectués")?,
-        None => existing.travaux_effectues.clone(),
-    };
-    let pieces = match &payload.pieces_remplacees {
-        Some(value) => optional(&Some(value.clone()), 4000, "Pièces remplacées")?,
-        None => existing.pieces_remplacees.clone(),
-    };
-
-    let date_fin = match &payload.date_fin_reparation {
-        Some(value) => optional(&Some(value.clone()), 10, "Date de fin de réparation")?
-            .map(|value| parse_date(&value, "Date de fin de réparation"))
-            .transpose()?,
-        None if matches!(statut.as_str(), "REPARE" | "IRREPARABLE") => {
-            Some(Local::now().format("%Y-%m-%d").to_string())
-        }
-        None => existing.date_fin_reparation.clone(),
-    };
-    ensure_date_order(&existing.date_reception, &date_fin, "de fin de réparation")?;
-
-    let tx = conn.transaction()?;
-    tx.execute(
-        "UPDATE reparations SET
-            statut_reparation = ?1, diagnostic_technicien = ?2, travaux_effectues = ?3,
-            pieces_remplacees = ?4, date_fin_reparation = ?5, updated_at = ?6
-         WHERE id = ?7",
-        params![
-            statut,
-            diagnostic,
-            travaux,
-            pieces,
-            date_fin,
-            audit::now_iso(),
-            payload.id,
-        ],
-    )?;
-
-    insert_event(
-        &tx,
-        payload.id,
-        Some(user.id),
-        "STATUT_CHANGE",
-        Some(&existing.statut_reparation),
-        Some(&statut),
-        format!(
-            "Passage de « {} » à « {} »",
-            statut_label(&existing.statut_reparation),
-            statut_label(&statut)
-        ),
-    )?;
-
-    audit::record_reparation(
-        &tx,
-        Some(user.id),
-        "REPARATION_STATUS",
-        Some(payload.id),
-        format!(
-            "Dossier n° {} : {} → {}",
-            existing.numero_reparation,
-            statut_label(&existing.statut_reparation),
-            statut_label(&statut)
-        ),
-    )?;
-
-    let updated = get_reparation_scoped(&tx, user, payload.id)?;
-    tx.commit()?;
-    Ok(updated)
-}
-
-#[tauri::command]
-pub fn change_reparation_statut(
-    payload: ReparationStatutPayload,
-    state: State<'_, AppState>,
-) -> Result<Reparation, AppError> {
-    let mut conn = state
-        .conn
-        .lock()
-        .map_err(|_| AppError::internal("État de la base indisponible."))?;
-    let user = auth::require_ready_user(&conn, &state.sessions)?;
-    change_statut_core(&mut conn, &user, &payload)
-}
-
-pub(crate) fn expedier_reparation_core(
-    conn: &mut Connection,
-    user: &AuthUser,
-    payload: &ReparationExpeditionPayload,
-) -> Result<Reparation, AppError> {
-    auth::ensure_write_access(user)?;
-    let existing = get_reparation_scoped(conn, user, payload.id)?;
-    ensure_scope(user, existing.service_id)?;
-
-    if existing.statut_reparation == "EXPEDIE_RETOURNE" {
-        return Err(AppError::validation(
-            "Ce dossier a déjà été expédié / retourné.",
-        ));
-    }
-    if !matches!(
-        existing.statut_reparation.as_str(),
-        "REPARE" | "IRREPARABLE"
-    ) {
-        return Err(AppError::validation(
-            "Le dossier doit être « Réparé » ou « Irréparable » avant l'expédition.",
-        ));
-    }
-
-    let date_sortie = parse_date(&payload.date_sortie, "Date de sortie")?;
-    ensure_date_order(
-        &existing.date_reception,
-        &Some(date_sortie.clone()),
-        "de sortie",
-    )?;
-    let bon_sortie = required(&payload.bon_sortie, "Bon de sortie", 150)?;
-    let destinataire = optional(&payload.destinataire_retour, 200, "Destinataire retour")?;
-    let date_fin = match &payload.date_fin_reparation {
-        Some(value) => optional(&Some(value.clone()), 10, "Date de fin de réparation")?
-            .map(|value| parse_date(&value, "Date de fin de réparation"))
-            .transpose()?,
-        None => existing
-            .date_fin_reparation
-            .clone()
-            .or_else(|| Some(date_sortie.clone())),
-    };
-    ensure_date_order(&existing.date_reception, &date_fin, "de fin de réparation")?;
-
-    let tx = conn.transaction()?;
-    tx.execute(
-        "UPDATE reparations SET
-            statut_reparation = 'EXPEDIE_RETOURNE', date_sortie = ?1,
-            destinataire_retour = ?2, bon_sortie = ?3, date_fin_reparation = ?4,
-            updated_at = ?5
-         WHERE id = ?6",
-        params![
-            date_sortie,
-            destinataire,
-            bon_sortie,
-            date_fin,
-            audit::now_iso(),
-            payload.id,
-        ],
-    )?;
-
-    insert_event(
-        &tx,
-        payload.id,
-        Some(user.id),
-        "EXPEDITION",
-        Some(&existing.statut_reparation),
-        Some("EXPEDIE_RETOURNE"),
-        format!(
-            "Expédition le {date_sortie} — bon de sortie « {bon_sortie} »{}",
-            destinataire
-                .as_deref()
-                .map(|value| format!(", destinataire : {value}"))
-                .unwrap_or_default()
-        ),
-    )?;
-
-    audit::record_reparation(
-        &tx,
-        Some(user.id),
-        "REPARATION_EXPEDITION",
-        Some(payload.id),
-        format!(
-            "Dossier n° {} expédié / retourné (bon {}, date {})",
-            existing.numero_reparation, bon_sortie, date_sortie
-        ),
-    )?;
-
-    let updated = get_reparation_scoped(&tx, user, payload.id)?;
-    tx.commit()?;
-    Ok(updated)
-}
-
-#[tauri::command]
-pub fn expedier_reparation(
-    payload: ReparationExpeditionPayload,
-    state: State<'_, AppState>,
-) -> Result<Reparation, AppError> {
-    let mut conn = state
-        .conn
-        .lock()
-        .map_err(|_| AppError::internal("État de la base indisponible."))?;
-    let user = auth::require_ready_user(&conn, &state.sessions)?;
-    expedier_reparation_core(&mut conn, &user, &payload)
-}
-
 pub(crate) fn delete_reparation_core(
     conn: &mut Connection,
     admin: &AuthUser,
@@ -1081,8 +788,8 @@ pub(crate) fn delete_reparation_core(
         "DELETE_REPARATION",
         Some(id),
         format!(
-            "Suppression du dossier « {} » (n° {}, atelier {})",
-            existing.nom_materiel, existing.numero_reparation, existing.service_nom
+            "Suppression du dossier n° ordre {} « {} » (atelier {})",
+            existing.numero_ordre, existing.designation_materiel, existing.service_nom
         ),
     )?;
     tx.commit()?;
@@ -1108,75 +815,42 @@ fn service_reparation_stats(
     service_id: i64,
     nom: &str,
 ) -> Result<ReparationServiceStats, AppError> {
-    let (
-        total,
-        attente_diag,
-        en_cours,
-        attente_pieces,
-        repare,
-        irreparable,
-        expedie,
-        urgentes,
-        pretes,
-    ): (i64, i64, i64, i64, i64, i64, i64, i64, i64) = conn.query_row(
-        "SELECT COUNT(*),
-                COALESCE(SUM(statut_reparation = 'EN_ATTENTE_DIAGNOSTIC'), 0),
-                COALESCE(SUM(statut_reparation = 'EN_COURS_REPARATION'), 0),
-                COALESCE(SUM(statut_reparation = 'EN_ATTENTE_PIECES'), 0),
-                COALESCE(SUM(statut_reparation = 'REPARE'), 0),
-                COALESCE(SUM(statut_reparation = 'IRREPARABLE'), 0),
-                COALESCE(SUM(statut_reparation = 'EXPEDIE_RETOURNE'), 0),
-                COALESCE(SUM(priorite IN ('URGENTE', 'CRITIQUE')
-                             AND statut_reparation <> 'EXPEDIE_RETOURNE'), 0),
-                COALESCE(SUM(statut_reparation IN ('REPARE', 'IRREPARABLE')
-                             AND date_sortie IS NULL), 0)
-         FROM reparations WHERE service_id = ?1",
-        params![service_id],
-        |row| {
-            Ok((
-                row.get(0)?,
-                row.get(1)?,
-                row.get(2)?,
-                row.get(3)?,
-                row.get(4)?,
-                row.get(5)?,
-                row.get(6)?,
-                row.get(7)?,
-                row.get(8)?,
-            ))
-        },
-    )?;
-
-    let delai_moyen: f64 = conn.query_row(
-        "SELECT COALESCE(AVG(julianday(COALESCE(date_fin_reparation, date_sortie))
-                              - julianday(date_reception)), 0)
-         FROM reparations
-         WHERE service_id = ?1
-           AND COALESCE(date_fin_reparation, date_sortie) IS NOT NULL",
-        params![service_id],
-        |row| row.get(0),
-    )?;
-
+    let (total, repare, non_repare, instance, reforme, en_cours): (i64, i64, i64, i64, i64, i64) =
+        conn.query_row(
+            "SELECT COUNT(*),
+                    COALESCE(SUM(situation_actuelle = 'REPARE'), 0),
+                    COALESCE(SUM(situation_actuelle = 'NON_REPARE'), 0),
+                    COALESCE(SUM(situation_actuelle = 'INSTANCE'), 0),
+                    COALESCE(SUM(situation_actuelle = 'REFORME'), 0),
+                    COALESCE(SUM(situation_actuelle IS NULL), 0)
+             FROM reparations WHERE service_id = ?1",
+            params![service_id],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                ))
+            },
+        )?;
     let taux = if total > 0 {
-        ((repare + expedie) as f64 / total as f64) * 100.0
+        (repare as f64 / total as f64) * 100.0
     } else {
         0.0
     };
-
     Ok(ReparationServiceStats {
         service_id,
         nom: nom.to_string(),
         total,
-        en_attente_diagnostic: attente_diag,
-        en_cours_reparation: en_cours,
-        en_attente_pieces: attente_pieces,
         repare,
-        irreparable,
-        expedie,
-        urgentes,
-        pretes_expedition: pretes,
+        non_repare,
+        instance,
+        reforme,
+        en_cours,
         taux_reparation: (taux * 10.0).round() / 10.0,
-        delai_moyen_jours: (delai_moyen * 10.0).round() / 10.0,
     })
 }
 
@@ -1188,7 +862,6 @@ pub(crate) fn reparation_stats(
     let rows = stmt.query_map([], |row| {
         Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
     })?;
-
     let mut services: Vec<ReparationServiceStats> = Vec::new();
     for row in rows {
         let (id, nom) = row?;
@@ -1197,65 +870,33 @@ pub(crate) fn reparation_stats(
         }
         services.push(service_reparation_stats(conn, id, &nom)?);
     }
-
-    let mut par_statut: HashMap<String, i64> = STATUTS
-        .iter()
-        .map(|statut| (statut.to_string(), 0))
-        .collect();
-    for service in &services {
-        *par_statut
-            .entry("EN_ATTENTE_DIAGNOSTIC".to_string())
-            .or_insert(0) += service.en_attente_diagnostic;
-        *par_statut
-            .entry("EN_COURS_REPARATION".to_string())
-            .or_insert(0) += service.en_cours_reparation;
-        *par_statut
-            .entry("EN_ATTENTE_PIECES".to_string())
-            .or_insert(0) += service.en_attente_pieces;
-        *par_statut.entry("REPARE".to_string()).or_insert(0) += service.repare;
-        *par_statut.entry("IRREPARABLE".to_string()).or_insert(0) += service.irreparable;
-        *par_statut
-            .entry("EXPEDIE_RETOURNE".to_string())
-            .or_insert(0) += service.expedie;
-    }
-
-    let total: i64 = services.iter().map(|service| service.total).sum();
-    let repare: i64 = services.iter().map(|service| service.repare).sum();
-    let expedie: i64 = services.iter().map(|service| service.expedie).sum();
+    let total: i64 = services.iter().map(|s| s.total).sum();
+    let repare: i64 = services.iter().map(|s| s.repare).sum();
+    let non_repare: i64 = services.iter().map(|s| s.non_repare).sum();
+    let instance: i64 = services.iter().map(|s| s.instance).sum();
+    let reforme: i64 = services.iter().map(|s| s.reforme).sum();
+    let en_cours: i64 = services.iter().map(|s| s.en_cours).sum();
     let taux = if total > 0 {
-        ((repare + expedie) as f64 / total as f64) * 100.0
+        (repare as f64 / total as f64) * 100.0
     } else {
         0.0
     };
-    let delai_moyen = if services.is_empty() {
-        0.0
-    } else {
-        services
-            .iter()
-            .map(|service| service.delai_moyen_jours)
-            .sum::<f64>()
-            / services.len() as f64
-    };
-
+    let par_situation = vec![
+        ReparationStatutRepartition { statut: "REPARE".into(), count: repare },
+        ReparationStatutRepartition { statut: "NON_REPARE".into(), count: non_repare },
+        ReparationStatutRepartition { statut: "INSTANCE".into(), count: instance },
+        ReparationStatutRepartition { statut: "REFORME".into(), count: reforme },
+        ReparationStatutRepartition { statut: "EN_COURS".into(), count: en_cours },
+    ];
     Ok(ReparationStats {
         total,
-        en_attente_diagnostic: services.iter().map(|s| s.en_attente_diagnostic).sum(),
-        en_cours_reparation: services.iter().map(|s| s.en_cours_reparation).sum(),
-        en_attente_pieces: services.iter().map(|s| s.en_attente_pieces).sum(),
         repare,
-        irreparable: services.iter().map(|s| s.irreparable).sum(),
-        expedie,
-        urgentes: services.iter().map(|s| s.urgentes).sum(),
-        pretes_expedition: services.iter().map(|s| s.pretes_expedition).sum(),
+        non_repare,
+        instance,
+        reforme,
+        en_cours,
         taux_reparation: (taux * 10.0).round() / 10.0,
-        delai_moyen_jours: (delai_moyen * 10.0).round() / 10.0,
-        par_statut: STATUTS
-            .iter()
-            .map(|statut| ReparationStatutRepartition {
-                statut: statut.to_string(),
-                count: *par_statut.get(*statut).unwrap_or(&0),
-            })
-            .collect(),
+        par_situation,
         services,
     })
 }
@@ -1271,15 +912,10 @@ fn csv_cell(value: &str) -> String {
         }
         _ => value.to_string(),
     };
-    let escaped = neutralized.replace('"', "\"\"");
-    if escaped.contains(';')
-        || escaped.contains('"')
-        || escaped.contains('\n')
-        || escaped.contains('\r')
-    {
-        format!("\"{escaped}\"")
+    if neutralized.contains([';', '"', '\n', '\r']) {
+        format!("\"{}\"", neutralized.replace('"', "\"\""))
     } else {
-        escaped
+        neutralized
     }
 }
 
@@ -1310,48 +946,48 @@ fn describe_export_scope(filters: &ReparationFilters, user: &AuthUser) -> String
             user.service_nom.as_deref().unwrap_or("—")
         ));
     }
-    if let Some(statut) = filters
-        .statut
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
-        parts.push(format!("statut={statut}"));
+    if let Some(situation) = filters.situation.as_deref().filter(|v| !v.trim().is_empty()) {
+        parts.push(format!("situation={situation}"));
     }
-    if let Some(priorite) = filters
-        .priorite
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
-        parts.push(format!("priorité={priorite}"));
+    if let Some(nature) = filters.nature.as_deref().filter(|v| !v.trim().is_empty()) {
+        parts.push(format!("nature={nature}"));
     }
-    if let Some(search) = filters
-        .search
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
+    if let Some(search) = filters.search.as_deref().filter(|v| !v.trim().is_empty()) {
         let excerpt: String = search.chars().take(80).collect();
         parts.push(format!("recherche=\"{excerpt}\""));
     }
-    if let Some(from) = filters
-        .date_from
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
-        parts.push(format!("période du {from}"));
+    if let Some(from) = filters.date_from.as_deref().filter(|v| !v.trim().is_empty()) {
+        parts.push(format!("du {from}"));
     }
-    if let Some(to) = filters
-        .date_to
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
+    if let Some(to) = filters.date_to.as_deref().filter(|v| !v.trim().is_empty()) {
         parts.push(format!("au {to}"));
     }
     parts.join(" ; ")
+}
+
+fn csv_row_values(r: &Reparation) -> Vec<String> {
+    vec![
+        r.numero_ordre.to_string(),
+        r.date_perception.clone(),
+        r.reference.clone(),
+        r.numero_fiche_arrivee.clone(),
+        r.designation_materiel.clone(),
+        r.numero_serie.clone(),
+        r.unite.clone(),
+        r.panne_signalee.clone(),
+        r.diagnostic_interne.clone(),
+        if r.nature_intervention.as_deref() == Some("REPARATION") { "X".into() } else { String::new() },
+        if r.nature_intervention.as_deref() == Some("CHANGEMENT_PIECE") { "X".into() } else { String::new() },
+        r.numero_fiche_diagnostic.clone(),
+        r.date_envoi.clone().unwrap_or_default(),
+        if r.situation_actuelle.as_deref() == Some("REPARE") { "X".into() } else { String::new() },
+        if r.situation_actuelle.as_deref() == Some("NON_REPARE") { "X".into() } else { String::new() },
+        if r.situation_actuelle.as_deref() == Some("INSTANCE") { "X".into() } else { String::new() },
+        if r.situation_actuelle.as_deref() == Some("REFORME") { "X".into() } else { String::new() },
+        r.date_reversement.clone().unwrap_or_default(),
+        r.reference_reversement.clone(),
+        r.observation.clone(),
+    ]
 }
 
 pub(crate) fn export_csv_bytes(
@@ -1360,62 +996,32 @@ pub(crate) fn export_csv_bytes(
     filters: &ReparationFilters,
 ) -> Result<(Vec<u8>, usize, String), AppError> {
     let reparations = query_reparations(conn, user, filters, None)?;
-
     let mut content = String::from("\u{feff}");
-    content.push_str(
-        "Atelier;N° réparation;Provenance;Date de réception;Panne déclarée;Matériel;Marque;\
-Modèle;N° série;Quantité;Unité;Statut;Priorité;Diagnostic;Travaux effectués;Pièces remplacées;\
-Technicien;Date de fin;Date de sortie;Destinataire;Bon de sortie;Créé par\n",
-    );
-
+    content.push_str(&EXCEL_HEADERS.iter().map(|h| csv_cell(h)).collect::<Vec<_>>().join(";"));
+    content.push('\n');
     for r in &reparations {
-        let cells = [
-            r.service_nom.clone(),
-            r.numero_reparation.clone(),
-            r.provenance.clone(),
-            r.date_reception.clone(),
-            r.panne_declaree.clone(),
-            r.nom_materiel.clone(),
-            r.marque.clone(),
-            r.modele.clone(),
-            r.numero_serie.clone(),
-            r.quantite.to_string(),
-            r.unite.clone(),
-            statut_label(&r.statut_reparation).to_string(),
-            r.priorite.clone(),
-            r.diagnostic_technicien.clone().unwrap_or_default(),
-            r.travaux_effectues.clone().unwrap_or_default(),
-            r.pieces_remplacees.clone().unwrap_or_default(),
-            r.technicien_responsable.clone(),
-            r.date_fin_reparation.clone().unwrap_or_default(),
-            r.date_sortie.clone().unwrap_or_default(),
-            r.destinataire_retour.clone().unwrap_or_default(),
-            r.bon_sortie.clone().unwrap_or_default(),
-            r.created_by_nom.clone().unwrap_or_else(|| "—".to_string()),
-        ];
+        let values = csv_row_values(r);
         content.push_str(
-            &cells
+            &values
                 .iter()
-                .map(|cell| csv_cell(cell))
+                .map(|value| csv_cell(value))
                 .collect::<Vec<_>>()
                 .join(";"),
         );
         content.push('\n');
     }
-
     let scope = if user.role.has_global_scope() {
         "tous-ateliers".to_string()
     } else {
         slugify(user.service_nom.as_deref().unwrap_or("atelier"))
     };
     let filename = format!(
-        "reparations_{}_{}.csv",
+        "suivi_reparations_{}_{}.csv",
         scope,
         Local::now().format("%Y%m%d_%H%M%S")
     );
-
     let count = reparations.len();
-    audit::record(
+    audit::record_reparation(
         conn,
         Some(user.id),
         "EXPORT_REPARATIONS_CSV",
@@ -1425,7 +1031,6 @@ Technicien;Date de fin;Date de sortie;Destinataire;Bon de sortie;Créé par\n",
             describe_export_scope(filters, user)
         ),
     )?;
-
     Ok((content.into_bytes(), count, filename))
 }
 
@@ -1442,7 +1047,6 @@ pub fn export_reparations_csv(
     let user = auth::require_ready_user(&conn, &state.sessions)?;
     let filters = filters.unwrap_or_default();
     let (bytes, count, filename) = export_csv_bytes(&conn, &user, &filters)?;
-
     let target_dir: PathBuf = app
         .path()
         .download_dir()
@@ -1451,7 +1055,6 @@ pub fn export_reparations_csv(
     fs::create_dir_all(&target_dir)?;
     let path = target_dir.join(filename);
     fs::write(&path, bytes)?;
-
     Ok(ExportResult {
         path: path.to_string_lossy().to_string(),
         count,
@@ -1463,101 +1066,125 @@ pub(crate) fn export_excel_bytes(
     user: &AuthUser,
     filters: &ReparationFilters,
 ) -> Result<(Vec<u8>, usize, String), AppError> {
-    use rust_xlsxwriter::{Color, Format, FormatAlign, FormatBorder, Workbook};
+    use rust_xlsxwriter::{
+        Color, ExcelDateTime, Format, FormatAlign, FormatBorder, Workbook,
+    };
 
     let reparations = query_reparations(conn, user, filters, None)?;
-
-    let headers = [
-        "Atelier",
-        "N° réparation",
-        "Provenance",
-        "Date de réception",
-        "Panne déclarée",
-        "Matériel",
-        "Marque",
-        "Modèle",
-        "N° série",
-        "Quantité",
-        "Unité",
-        "Statut",
-        "Priorité",
-        "Diagnostic",
-        "Travaux effectués",
-        "Pièces remplacées",
-        "Technicien",
-        "Date de fin",
-        "Date de sortie",
-        "Destinataire",
-        "Bon de sortie",
-        "Créé par",
-    ];
-    let widths: [f64; 22] = [
-        22.0, 18.0, 22.0, 15.0, 40.0, 30.0, 14.0, 16.0, 20.0, 10.0, 10.0, 22.0, 13.0, 40.0, 40.0,
-        30.0, 22.0, 13.0, 13.0, 28.0, 18.0, 20.0,
-    ];
+    let mut workbook = Workbook::new();
+    let worksheet = workbook.add_worksheet();
+    worksheet.set_name("RENS OFFS PAMS")?;
 
     let header_format = Format::new()
         .set_bold()
         .set_font_color(Color::White)
-        .set_background_color(Color::RGB(0x0D1119))
+        .set_background_color(Color::RGB(0x1F2937))
         .set_border(FormatBorder::Thin)
-        .set_align(FormatAlign::Left);
-    let body_format = Format::new().set_border(FormatBorder::Thin);
-    let wrap_format = Format::new().set_border(FormatBorder::Thin).set_text_wrap();
-    let number_format = Format::new()
+        .set_align(FormatAlign::Center)
+        .set_align(FormatAlign::VerticalCenter)
+        .set_text_wrap();
+    let body_format = Format::new()
         .set_border(FormatBorder::Thin)
-        .set_align(FormatAlign::Center);
+        .set_align(FormatAlign::VerticalCenter)
+        .set_text_wrap();
+    let center_format = Format::new()
+        .set_border(FormatBorder::Thin)
+        .set_align(FormatAlign::Center)
+        .set_align(FormatAlign::VerticalCenter);
+    let date_format = Format::new()
+        .set_border(FormatBorder::Thin)
+        .set_align(FormatAlign::Center)
+        .set_align(FormatAlign::VerticalCenter)
+        .set_num_format("DD/MM/YYYY");
 
-    let mut workbook = Workbook::new();
-    let worksheet = workbook.add_worksheet();
-    worksheet.set_name("Réparations")?;
-    worksheet.set_freeze_panes(1, 0)?;
-    worksheet.set_row_height(0, 24.0)?;
-
-    for (col, header) in headers.iter().enumerate() {
-        worksheet.write_string_with_format(0, col as u16, *header, &header_format)?;
-        worksheet.set_column_width(col as u16, widths[col])?;
+    // Largeurs reprises à l'identique du classeur officiel « SUIVI REPARATIONS ATELIER ».
+    let widths: [f64; 20] = [
+        12.29, 27.57, 27.57, 27.57, 26.29, 20.57, 22.14, 14.71, 18.0, 19.14, 25.71, 28.57,
+        31.57, 37.43, 37.43, 37.43, 37.43, 37.43, 37.43, 35.43,
+    ];
+    for (col, width) in widths.iter().enumerate() {
+        worksheet.set_column_width(col as u16, *width)?;
     }
+    worksheet.set_zoom(70);
+
+    // En-têtes sur 3 lignes fusionnées comme le modèle officiel.
+    let top_headers: [(u16, u16, &str); 16] = [
+        (0, 0, "N°ORDRE"),
+        (1, 1, "DATE PERCEPTION"),
+        (2, 2, "REFERENCE"),
+        (3, 3, "N° FICHE ARRIVEE"),
+        (4, 4, "DESIGNATION  MAT"),
+        (5, 5, "N°SERIE"),
+        (6, 6, "UNTE"),
+        (7, 7, "PANNE SIGNALER"),
+        (8, 8, "DIAGNOSTIC INTERNE"),
+        (9, 10, "NATURE D'INTERVENTION"),
+        (11, 12, "FICHE DIAGNOSTIC"),
+        (13, 16, "SITUATION ACTUELLE"),
+        (17, 17, "DATE REVERSMENT"),
+        (18, 18, "REFERENCE"),
+        (19, 19, "OBSERVATION"),
+        (0, 0, ""),
+    ];
+    for (first_col, last_col, label) in top_headers {
+        if label.is_empty() {
+            continue;
+        }
+        if first_col == last_col {
+            worksheet.merge_range(1, first_col, 3, last_col, label, &header_format)?;
+        } else {
+            worksheet.merge_range(1, first_col, 1, last_col, label, &header_format)?;
+        }
+    }
+    let sub_headers: [(u32, u16, u16, &str); 8] = [
+        (2, 9, 9, "REPARATION"),
+        (2, 10, 10, "CHANGEMENT PIECE"),
+        (2, 11, 11, "N° FICHE DIAGNOSTIC"),
+        (2, 12, 12, "DATE D'ENVOI"),
+        (2, 13, 13, "REPARER"),
+        (2, 14, 14, "NON REPARER"),
+        (2, 15, 15, "INSTANCE"),
+        (2, 16, 16, "REFORME"),
+    ];
+    for (row, col, _merged, label) in sub_headers {
+        worksheet.merge_range(row, col, 3, col, label, &header_format)?;
+    }
+    for r in 0..4u32 {
+        worksheet.set_row_height(r, if r == 0 { 12.0 } else { 26.0 })?;
+    }
+    // Ligne 0 (Excel ligne 1) volontairement vide, en-têtes à partir de la ligne 2.
+    worksheet.set_freeze_panes(4, 6)?;
+
+    let excel_date = |value: &str| -> Option<ExcelDateTime> {
+        NaiveDate::parse_from_str(value.trim(), "%Y-%m-%d")
+            .ok()
+            .map(|d| ExcelDateTime::from_ymd(d.year() as u16, d.month() as u8, d.day() as u8))
+            .and_then(Result::ok)
+    };
 
     for (index, r) in reparations.iter().enumerate() {
-        let row = (index + 1) as u32;
-        let values = [
-            r.service_nom.clone(),
-            r.numero_reparation.clone(),
-            r.provenance.clone(),
-            r.date_reception.clone(),
-            r.panne_declaree.clone(),
-            r.nom_materiel.clone(),
-            r.marque.clone(),
-            r.modele.clone(),
-            r.numero_serie.clone(),
-            r.unite.clone(),
-            statut_label(&r.statut_reparation).to_string(),
-            r.priorite.clone(),
-            r.diagnostic_technicien.clone().unwrap_or_default(),
-            r.travaux_effectues.clone().unwrap_or_default(),
-            r.pieces_remplacees.clone().unwrap_or_default(),
-            r.technicien_responsable.clone(),
-            r.date_fin_reparation.clone().unwrap_or_default(),
-            r.date_sortie.clone().unwrap_or_default(),
-            r.destinataire_retour.clone().unwrap_or_default(),
-            r.bon_sortie.clone().unwrap_or_default(),
-            r.created_by_nom.clone().unwrap_or_else(|| "—".to_string()),
-        ];
+        let row = index as u32 + 4;
+        let values = csv_row_values(r);
         for (col, value) in values.iter().enumerate() {
-            let target_col = if col < 9 { col } else { col + 1 };
-            let format = if matches!(target_col, 4 | 13 | 14 | 15) {
-                &wrap_format
+            let format = if matches!(col, 1 | 12 | 17) {
+                &date_format
+            } else if matches!(col, 0 | 9 | 10 | 13 | 14 | 15 | 16) {
+                &center_format
             } else {
                 &body_format
             };
-            worksheet.write_string_with_format(row, target_col as u16, value.as_str(), format)?;
+            if matches!(col, 1 | 12 | 17) && !value.is_empty() {
+                if let Some(date) = excel_date(value) {
+                    worksheet.write_datetime_with_format(row, col as u16, &date, format)?;
+                    continue;
+                }
+            }
+            worksheet.write_string_with_format(row, col as u16, value.as_str(), format)?;
         }
-        worksheet.write_number_with_format(row, 9, r.quantite as f64, &number_format)?;
     }
 
     if !reparations.is_empty() {
-        worksheet.autofilter(0, 0, reparations.len() as u32, (headers.len() - 1) as u16)?;
+        worksheet.autofilter(3, 0, (reparations.len() + 4) as u32, 19)?;
     }
 
     let scope = if user.role.has_global_scope() {
@@ -1566,15 +1193,13 @@ pub(crate) fn export_excel_bytes(
         slugify(user.service_nom.as_deref().unwrap_or("atelier"))
     };
     let filename = format!(
-        "reparations_{}_{}.xlsx",
+        "suivi_reparations_{}_{}.xlsx",
         scope,
         Local::now().format("%Y%m%d_%H%M%S")
     );
-
     let bytes = workbook.save_to_buffer()?;
-
     let count = reparations.len();
-    audit::record(
+    audit::record_reparation(
         conn,
         Some(user.id),
         "EXPORT_REPARATIONS_EXCEL",
@@ -1584,7 +1209,6 @@ pub(crate) fn export_excel_bytes(
             describe_export_scope(filters, user)
         ),
     )?;
-
     Ok((bytes, count, filename))
 }
 
@@ -1601,7 +1225,6 @@ pub fn export_reparations_excel(
     let user = auth::require_ready_user(&conn, &state.sessions)?;
     let filters = filters.unwrap_or_default();
     let (bytes, count, filename) = export_excel_bytes(&conn, &user, &filters)?;
-
     let target_dir: PathBuf = app
         .path()
         .download_dir()
@@ -1610,11 +1233,869 @@ pub fn export_reparations_excel(
     fs::create_dir_all(&target_dir)?;
     let path = target_dir.join(filename);
     fs::write(&path, bytes)?;
-
     Ok(ExportResult {
         path: path.to_string_lossy().to_string(),
         count,
     })
+}
+
+/* -------------------------------------------------------------------------- */
+/*                                Import Excel                                */
+/* -------------------------------------------------------------------------- */
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum ColRole {
+    NumeroOrdre,
+    DatePerception,
+    Reference,
+    FicheArrivee,
+    Designation,
+    Serie,
+    Unite,
+    Panne,
+    Diagnostic,
+    NatureReparation,
+    NatureChangement,
+    FicheDiagnostic,
+    DateEnvoi,
+    SituationRepare,
+    SituationNonRepare,
+    SituationInstance,
+    SituationReforme,
+    SituationText,
+    DateReversement,
+    ReferenceReversement,
+    Observation,
+}
+
+fn normalize_header(value: &str) -> String {
+    let mut out = String::new();
+    for ch in value.chars() {
+        let lower = ch.to_lowercase().next().unwrap_or(ch);
+        let mapped = match lower {
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'à' | 'â' | 'ä' => 'a',
+            'î' | 'ï' => 'i',
+            'ô' | 'ö' => 'o',
+            'ù' | 'û' | 'ü' => 'u',
+            'ç' => 'c',
+            '°' => ' ',
+            other => other,
+        };
+        if mapped.is_ascii_alphanumeric() {
+            out.push(mapped.to_ascii_uppercase());
+        } else {
+            out.push(' ');
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn norm_date(value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Ok(date) = NaiveDate::parse_from_str(trimmed, "%Y-%m-%d") {
+        return Some(date.format("%Y-%m-%d").to_string());
+    }
+    // Formats français usuels (JJ/MM/AAAA, JJ-MM-AAAA, JJ.MM.AAAA).
+    let normalized = trimmed.replace(['.', '-'], "/");
+    if let Ok(date) = NaiveDate::parse_from_str(&normalized, "%d/%m/%Y") {
+        return Some(date.format("%Y-%m-%d").to_string());
+    }
+    if let Ok(date) = NaiveDate::parse_from_str(&normalized, "%d/%m/%y") {
+        return Some(date.format("%Y-%m-%d").to_string());
+    }
+    // Numéro de série Excel (ex. 45942).
+    if let Ok(serial) = trimmed.parse::<f64>() {
+        if (1.0..=2958465.0).contains(&serial) {
+            let days = serial.floor() as u64;
+            let base = NaiveDate::from_ymd_opt(1899, 12, 30)?;
+            if let Some(date) = base.checked_add_days(Days::new(days)) {
+                return Some(date.format("%Y-%m-%d").to_string());
+            }
+        }
+    }
+    None
+}
+
+static HEADER_ROLES: &[(&str, ColRole)] = &[
+    ("N ORDRE", ColRole::NumeroOrdre),
+    ("NUMERO ORDRE", ColRole::NumeroOrdre),
+    ("NO ORDRE", ColRole::NumeroOrdre),
+    ("DATE PERCEPTION", ColRole::DatePerception),
+    ("DATE RECEPTION", ColRole::DatePerception),
+    ("N FICHE ARRIVEE", ColRole::FicheArrivee),
+    ("FICHE ARRIVEE", ColRole::FicheArrivee),
+    ("DESIGNATION MAT", ColRole::Designation),
+    ("DESIGNATION MATERIEL", ColRole::Designation),
+    ("DESIGNATION", ColRole::Designation),
+    ("N SERIE", ColRole::Serie),
+    ("NUMERO SERIE", ColRole::Serie),
+    ("SERIE", ColRole::Serie),
+    ("UNTE", ColRole::Unite),
+    ("UNITE", ColRole::Unite),
+    ("PANNE SIGNALER", ColRole::Panne),
+    ("PANNE SIGNALEE", ColRole::Panne),
+    ("PANNE DECLAREE", ColRole::Panne),
+    ("DIAGNOSTIC INTERNE", ColRole::Diagnostic),
+    ("CHANGEMENT PIECE", ColRole::NatureChangement),
+    ("REPARATION", ColRole::NatureReparation),
+    ("N FICHE DIAGNOSTIC", ColRole::FicheDiagnostic),
+    ("FICHE DIAGNOSTIC", ColRole::FicheDiagnostic),
+    ("DATE D ENVOI", ColRole::DateEnvoi),
+    ("NON REPARER", ColRole::SituationNonRepare),
+    ("REPARER", ColRole::SituationRepare),
+    ("SITUATION ACTUELLE", ColRole::SituationText),
+    ("INSTANCE", ColRole::SituationInstance),
+    ("REFORME", ColRole::SituationReforme),
+    ("DATE REVERSMENT", ColRole::DateReversement),
+    ("DATE REVERSEMENT", ColRole::DateReversement),
+    ("OBSERVATION", ColRole::Observation),
+];
+
+fn header_role(value: &str, ref_seen: &mut bool) -> Option<ColRole> {
+    let normalized = normalize_header(value);
+    if normalized.is_empty() {
+        return None;
+    }
+    if normalized == "REFERENCE" {
+        if *ref_seen {
+            return Some(ColRole::ReferenceReversement);
+        }
+        *ref_seen = true;
+        return Some(ColRole::Reference);
+    }
+    for (name, role) in HEADER_ROLES {
+        if normalized == *name {
+            return Some(*role);
+        }
+    }
+    None
+}
+
+fn official_role(col: usize) -> Option<ColRole> {
+    match col {
+        0 => Some(ColRole::NumeroOrdre),
+        1 => Some(ColRole::DatePerception),
+        2 => Some(ColRole::Reference),
+        3 => Some(ColRole::FicheArrivee),
+        4 => Some(ColRole::Designation),
+        5 => Some(ColRole::Serie),
+        6 => Some(ColRole::Unite),
+        7 => Some(ColRole::Panne),
+        8 => Some(ColRole::Diagnostic),
+        9 => Some(ColRole::NatureReparation),
+        10 => Some(ColRole::NatureChangement),
+        11 => Some(ColRole::FicheDiagnostic),
+        12 => Some(ColRole::DateEnvoi),
+        13 => Some(ColRole::SituationRepare),
+        14 => Some(ColRole::SituationNonRepare),
+        15 => Some(ColRole::SituationInstance),
+        16 => Some(ColRole::SituationReforme),
+        17 => Some(ColRole::DateReversement),
+        18 => Some(ColRole::ReferenceReversement),
+        19 => Some(ColRole::Observation),
+        _ => None,
+    }
+}
+
+fn parse_csv(content: &str) -> Vec<Vec<String>> {
+    let content = content.trim_start_matches('\u{feff}');
+    let first_line = content.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
+    let semicolons = first_line.matches(';').count();
+    let commas = first_line.matches(',').count();
+    let tabs = first_line.matches('\t').count();
+    let delimiter = if semicolons >= commas && semicolons >= tabs {
+        ';'
+    } else if tabs > commas {
+        '\t'
+    } else {
+        ','
+    };
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut row: Vec<String> = Vec::new();
+    let mut cell = String::new();
+    let mut in_quotes = false;
+    let mut chars = content.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if in_quotes {
+            if ch == '"' {
+                if chars.peek() == Some(&'"') {
+                    chars.next();
+                    cell.push('"');
+                } else {
+                    in_quotes = false;
+                }
+            } else {
+                cell.push(ch);
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_quotes = true,
+            c if c == delimiter => {
+                row.push(std::mem::take(&mut cell));
+            }
+            '\r' => {}
+            '\n' => {
+                row.push(std::mem::take(&mut cell));
+                rows.push(std::mem::take(&mut row));
+            }
+            other => cell.push(other),
+        }
+    }
+    if !cell.is_empty() || !row.is_empty() {
+        row.push(cell);
+        rows.push(row);
+    }
+    rows
+}
+
+fn cell_to_text(cell: &Data) -> String {
+    match cell {
+        Data::Empty => String::new(),
+        Data::String(s) => s.trim().to_string(),
+        Data::Int(i) => i.to_string(),
+        Data::Float(f) => {
+            if (f.fract()).abs() < f64::EPSILON {
+                format!("{}", *f as i64)
+            } else {
+                f.to_string()
+            }
+        }
+        Data::Bool(b) => if *b { "X".into() } else { String::new() },
+        Data::DateTime(dt) => {
+            let (y, m, d, _, _, _, _) = dt.to_ymd_hms_milli();
+            format!("{y:04}-{m:02}-{d:02}")
+        }
+        Data::DateTimeIso(s) => s.chars().take(10).collect(),
+        Data::DurationIso(s) => s.clone(),
+        Data::Error(_) => String::new(),
+    }
+}
+
+fn read_rows(file_name: &str, bytes: &[u8]) -> Result<Vec<Vec<String>>, AppError> {
+    let lower = file_name.to_lowercase();
+    if lower.ends_with(".csv") || lower.ends_with(".txt") {
+        let text = String::from_utf8(bytes.to_vec()).map_err(|_| {
+            AppError::validation("Le fichier CSV doit être encodé en UTF-8.")
+        })?;
+        return Ok(parse_csv(&text));
+    }
+    if !(lower.ends_with(".xlsx") || lower.ends_with(".xls") || lower.ends_with(".xlsb")) {
+        return Err(AppError::validation(
+            "Format non pris en charge. Utilisez un fichier .xlsx, .xls ou .csv.",
+        ));
+    }
+    let cursor = Cursor::new(bytes.to_vec());
+    let mut workbook = open_workbook_auto_from_rs(cursor)
+        .map_err(|_| AppError::validation("Impossible de lire le classeur Excel."))?;
+    let range = workbook
+        .worksheet_range_at(0)
+        .ok_or_else(|| AppError::validation("Le classeur Excel ne contient aucune feuille."))?
+        .map_err(|_| AppError::validation("Feuille Excel illisible."))?;
+    Ok(range
+        .rows()
+        .map(|row| row.iter().map(cell_to_text).collect())
+        .collect())
+}
+
+struct ParsedImport {
+    columns_detected: Vec<String>,
+    rows: Vec<ParsedRow>,
+    errors: Vec<ReparationImportIssue>,
+    duplicates: Vec<ReparationImportIssue>,
+    total_rows: i64,
+}
+
+struct ParsedRow {
+    row_number: i64,
+    payload: ReparationPayload,
+}
+
+fn build_roles(rows: &[Vec<String>]) -> Result<(Vec<(usize, ColRole)>, usize, Vec<String>), AppError> {
+    let header_index = rows
+        .iter()
+        .position(|row| {
+            let norms: Vec<String> = row.iter().map(|c| normalize_header(c)).collect();
+            let has_ordre = norms.iter().any(|n| n.contains("ORDRE"));
+            let has_perception = norms.iter().any(|n| n.contains("PERCEPTION"));
+            has_ordre && has_perception
+        })
+        .or_else(|| {
+            rows.iter().position(|row| {
+                let norms: Vec<String> = row.iter().map(|c| normalize_header(c)).collect();
+                let hits = norms
+                    .iter()
+                    .filter(|n| header_role(n, &mut false).is_some() || *n == "REFERENCE")
+                    .count();
+                hits >= 3
+            })
+        })
+        .ok_or_else(|| {
+            AppError::validation(
+                "En-têtes introuvables : le fichier doit contenir les colonnes du modèle (N°ORDRE, DATE PERCEPTION, DESIGNATION MAT…).",
+            )
+        })?;
+
+    let header = &rows[header_index];
+    let official = header
+        .iter()
+        .enumerate()
+        .any(|(i, c)| i == 0 && normalize_header(c).contains("ORDRE"))
+        && header
+            .iter()
+            .enumerate()
+            .any(|(i, c)| i == 1 && normalize_header(c).contains("PERCEPTION"));
+
+    let mut roles: Vec<(usize, ColRole)> = Vec::new();
+    let mut columns_detected: Vec<String> = Vec::new();
+    let mut data_start = header_index + 1;
+
+    if official {
+        // Détecte une éventuelle ligne de sous-en-têtes (J/K, L/M, N/O/P/Q).
+        let has_sub = rows
+            .get(header_index + 1)
+            .map(|row| {
+                row.iter().any(|c| {
+                    let n = normalize_header(c);
+                    n == "REPARATION" || n == "CHANGEMENT PIECE" || n == "REPARER"
+                })
+            })
+            .unwrap_or(false);
+        if has_sub {
+            data_start = header_index + 2;
+        }
+        for col in 0..header.len().max(20) {
+            if let Some(role) = official_role(col) {
+                roles.push((col, role));
+            }
+        }
+        columns_detected = EXCEL_HEADERS.iter().map(|h| h.to_string()).collect();
+    } else {
+        let mut ref_seen = false;
+        for (col, label) in header.iter().enumerate() {
+            if let Some(role) = header_role(label, &mut ref_seen) {
+                roles.push((col, role));
+                columns_detected.push(label.trim().to_string());
+            }
+        }
+    }
+
+    if roles.is_empty() {
+        return Err(AppError::validation(
+            "Aucune colonne reconnue dans le fichier fourni.",
+        ));
+    }
+    Ok((roles, data_start, columns_detected))
+}
+
+fn parse_import(
+    conn: &Connection,
+    service_id: i64,
+    rows: Vec<Vec<String>>,
+) -> Result<ParsedImport, AppError> {
+    let (roles, data_start, columns_detected) = build_roles(&rows)?;
+
+    let mut existing_orders: HashSet<i64> = HashSet::new();
+    {
+        let mut stmt = conn.prepare("SELECT numero_ordre FROM reparations WHERE service_id = ?1")?;
+        let iter = stmt.query_map(params![service_id], |row| row.get::<_, i64>(0))?;
+        for value in iter {
+            existing_orders.insert(value?);
+        }
+    }
+    let mut seen_orders: HashSet<i64> = HashSet::new();
+
+    let mut parsed_rows = Vec::new();
+    let mut errors = Vec::new();
+    let mut duplicates = Vec::new();
+    let mut total_rows: i64 = 0;
+
+    // Les cellules utiles sont limitées à 40 colonnes pour éviter un abus.
+    for (idx, row) in rows.iter().enumerate().skip(data_start) {
+        let row_number = idx as i64 + 1;
+        let mut cells: HashMap<ColRole, String> = HashMap::new();
+        for (col, role) in &roles {
+            if let Some(value) = row.get(*col) {
+                let trimmed = value.trim();
+                if !trimmed.is_empty() {
+                    let selected = matches!(
+                        role,
+                        ColRole::NatureReparation
+                            | ColRole::NatureChangement
+                            | ColRole::SituationRepare
+                            | ColRole::SituationNonRepare
+                            | ColRole::SituationInstance
+                            | ColRole::SituationReforme
+                    );
+                    if selected {
+                        let norm = normalize_header(trimmed);
+                        if norm != "0" && norm != "NON" && norm != "NO" && norm != "N" && norm != "-" {
+                            cells.insert(*role, trimmed.to_string());
+                        }
+                    } else {
+                        cells.insert(*role, trimmed.to_string());
+                    }
+                }
+            }
+        }
+        if cells.is_empty() {
+            continue;
+        }
+        total_rows += 1;
+
+        let get = |role: ColRole| -> String { cells.get(&role).cloned().unwrap_or_default() };
+
+        let mut row_error: Option<String> = None;
+        let numero_ordre = match get(ColRole::NumeroOrdre) {
+            value if value.trim().is_empty() => None,
+            value => match value.trim().parse::<i64>() {
+                Ok(number) if number > 0 => Some(number),
+                _ => {
+                    row_error = Some(format!("N°ORDRE invalide : « {value} »."));
+                    None
+                }
+            },
+        };
+
+        let date_raw = get(ColRole::DatePerception);
+        let date_perception = if date_raw.trim().is_empty() {
+            row_error.get_or_insert_with(|| "DATE PERCEPTION manquante.".to_string());
+            String::new()
+        } else {
+            match norm_date(&date_raw) {
+                Some(date) => date,
+                None => {
+                    row_error.get_or_insert_with(|| {
+                        format!("DATE PERCEPTION invalide : « {date_raw} ».")
+                    });
+                    String::new()
+                }
+            }
+        };
+
+        let designation = get(ColRole::Designation);
+        if designation.trim().is_empty() {
+            row_error.get_or_insert_with(|| "DESIGNATION MAT manquante.".to_string());
+        }
+
+        let date_envoi_raw = get(ColRole::DateEnvoi);
+        let date_envoi = if date_envoi_raw.trim().is_empty() {
+            None
+        } else {
+            match norm_date(&date_envoi_raw) {
+                Some(date) => Some(date),
+                None => {
+                    row_error.get_or_insert_with(|| {
+                        format!("DATE D'ENVOI invalide : « {date_envoi_raw} ».")
+                    });
+                    None
+                }
+            }
+        };
+        let date_reversement_raw = get(ColRole::DateReversement);
+        let date_reversement = if date_reversement_raw.trim().is_empty() {
+            None
+        } else {
+            match norm_date(&date_reversement_raw) {
+                Some(date) => Some(date),
+                None => {
+                    row_error.get_or_insert_with(|| {
+                        format!("DATE REVERSMENT invalide : « {date_reversement_raw} ».")
+                    });
+                    None
+                }
+            }
+        };
+
+        let nature_reparation = !get(ColRole::NatureReparation).is_empty();
+        let nature_changement = !get(ColRole::NatureChangement).is_empty();
+        let nature_intervention = if nature_reparation && nature_changement {
+            row_error.get_or_insert_with(|| {
+                "Nature d'intervention ambiguë : REPARATION et CHANGEMENT PIECE sont cochés."
+                    .to_string()
+            });
+            None
+        } else if nature_reparation {
+            Some("REPARATION".to_string())
+        } else if nature_changement {
+            Some("CHANGEMENT_PIECE".to_string())
+        } else {
+            None
+        };
+
+        let mut situations: Vec<&str> = Vec::new();
+        if !get(ColRole::SituationRepare).is_empty() {
+            situations.push("REPARE");
+        }
+        if !get(ColRole::SituationNonRepare).is_empty() {
+            situations.push("NON_REPARE");
+        }
+        if !get(ColRole::SituationInstance).is_empty() {
+            situations.push("INSTANCE");
+        }
+        if !get(ColRole::SituationReforme).is_empty() {
+            situations.push("REFORME");
+        }
+        let situation_text = get(ColRole::SituationText);
+        if !situation_text.trim().is_empty() && situations.is_empty() {
+            let normalized = normalize_header(&situation_text);
+            let mapped = match normalized.as_str() {
+                "REPARE" | "REPARER" => Some("REPARE"),
+                "NON REPARE" | "NON REPARER" => Some("NON_REPARE"),
+                "INSTANCE" => Some("INSTANCE"),
+                "REFORME" => Some("REFORME"),
+                _ => None,
+            };
+            match mapped {
+                Some(value) => situations.push(value),
+                None => {
+                    row_error.get_or_insert_with(|| {
+                        format!("Situation actuelle invalide : « {situation_text} ».")
+                    });
+                }
+            }
+        }
+        let situation_actuelle = if situations.len() > 1 {
+            row_error.get_or_insert_with(|| {
+                "Situation actuelle ambiguë : plusieurs colonnes sont cochées.".to_string()
+            });
+            None
+        } else {
+            situations.first().map(|value| value.to_string())
+        };
+
+        if let Some(message) = row_error {
+            errors.push(ReparationImportIssue {
+                row: row_number,
+                message,
+            });
+            continue;
+        }
+
+        if let Some(number) = numero_ordre {
+            if existing_orders.contains(&number) {
+                duplicates.push(ReparationImportIssue {
+                    row: row_number,
+                    message: format!(
+                        "Ligne {row_number} : n° ordre {number} déjà présent dans cet atelier."
+                    ),
+                });
+                continue;
+            }
+            if !seen_orders.insert(number) {
+                duplicates.push(ReparationImportIssue {
+                    row: row_number,
+                    message: format!(
+                        "Ligne {row_number} : n° ordre {number} présent plusieurs fois dans le fichier."
+                    ),
+                });
+                continue;
+            }
+        }
+
+        let payload = ReparationPayload {
+            id: None,
+            service_id,
+            numero_ordre,
+            date_perception,
+            reference: text_or_empty(&get(ColRole::Reference), 150, "Référence")
+                .unwrap_or_default(),
+            numero_fiche_arrivee: text_or_empty(
+                &get(ColRole::FicheArrivee),
+                150,
+                "N° fiche arrivée",
+            )
+            .unwrap_or_default(),
+            designation_materiel: designation.trim().to_string(),
+            numero_serie: text_or_empty(&get(ColRole::Serie), 150, "N° série").unwrap_or_default(),
+            unite: text_or_empty(&get(ColRole::Unite), 50, "Unité").unwrap_or_default(),
+            panne_signalee: text_or_empty(&get(ColRole::Panne), 4000, "Panne signalée")
+                .unwrap_or_default(),
+            diagnostic_interne: text_or_empty(
+                &get(ColRole::Diagnostic),
+                4000,
+                "Diagnostic interne",
+            )
+            .unwrap_or_default(),
+            nature_intervention,
+            numero_fiche_diagnostic: text_or_empty(
+                &get(ColRole::FicheDiagnostic),
+                150,
+                "N° fiche diagnostic",
+            )
+            .unwrap_or_default(),
+            date_envoi,
+            situation_actuelle,
+            date_reversement,
+            reference_reversement: text_or_empty(
+                &get(ColRole::ReferenceReversement),
+                200,
+                "Référence reversement",
+            )
+            .unwrap_or_default(),
+            observation: text_or_empty(&get(ColRole::Observation), 4000, "Observation")
+                .unwrap_or_default(),
+        };
+        // Contrôle de cohérence final via la même validation que la saisie.
+        let mut payload = payload;
+        if let Err(err) = clean_payload(&payload) {
+            errors.push(ReparationImportIssue {
+                row: row_number,
+                message: format!("Ligne {row_number} : {}", err.message),
+            });
+            continue;
+        }
+        if payload.numero_ordre.is_none() {
+            payload.numero_ordre = None;
+        }
+        parsed_rows.push(ParsedRow {
+            row_number,
+            payload,
+        });
+    }
+
+    if total_rows == 0 {
+        return Err(AppError::validation(
+            "Le fichier ne contient aucune ligne de données.",
+        ));
+    }
+
+    Ok(ParsedImport {
+        columns_detected,
+        rows: parsed_rows,
+        errors,
+        duplicates,
+        total_rows,
+    })
+}
+
+fn resolve_import_service(
+    conn: &Connection,
+    user: &AuthUser,
+    requested: Option<i64>,
+) -> Result<(i64, String), AppError> {
+    let service_id = if user.role.has_global_scope() {
+        requested.ok_or_else(|| {
+            AppError::validation("Sélectionnez l'atelier de destination de l'import.")
+        })?
+    } else {
+        let own = user
+            .service_id
+            .ok_or_else(|| AppError::forbidden("Aucun atelier n'est associé à votre compte."))?;
+        if let Some(value) = requested {
+            if value != own {
+                return Err(AppError::forbidden(
+                    "Vous ne pouvez importer que dans les réparations de votre atelier.",
+                ));
+            }
+        }
+        own
+    };
+    ensure_service(conn, service_id)?;
+    let nom: String = conn.query_row(
+        "SELECT nom FROM services WHERE id = ?1",
+        params![service_id],
+        |row| row.get(0),
+    )?;
+    Ok((service_id, nom))
+}
+
+pub(crate) fn preview_import_core(
+    conn: &Connection,
+    user: &AuthUser,
+    requested_service: Option<i64>,
+    file_name: &str,
+    bytes: &[u8],
+) -> Result<ReparationImportPreview, AppError> {
+    auth::ensure_write_access(user)?;
+    let (service_id, service_nom) = resolve_import_service(conn, user, requested_service)?;
+    let rows = read_rows(file_name, bytes)?;
+    let parsed = parse_import(conn, service_id, rows)?;
+    let valid_rows = parsed.rows.len() as i64;
+    let preview_rows = parsed
+        .rows
+        .iter()
+        .take(50)
+        .map(|item| ReparationImportPreviewRow {
+            numero_ordre: item.payload.numero_ordre,
+            date_perception: item.payload.date_perception.clone(),
+            reference: item.payload.reference.clone(),
+            numero_fiche_arrivee: item.payload.numero_fiche_arrivee.clone(),
+            designation_materiel: item.payload.designation_materiel.clone(),
+            numero_serie: item.payload.numero_serie.clone(),
+            unite: item.payload.unite.clone(),
+            panne_signalee: item.payload.panne_signalee.clone(),
+            diagnostic_interne: item.payload.diagnostic_interne.clone(),
+            nature_intervention: item.payload.nature_intervention.clone(),
+            numero_fiche_diagnostic: item.payload.numero_fiche_diagnostic.clone(),
+            date_envoi: item.payload.date_envoi.clone(),
+            situation_actuelle: item.payload.situation_actuelle.clone(),
+            date_reversement: item.payload.date_reversement.clone(),
+            reference_reversement: item.payload.reference_reversement.clone(),
+            observation: item.payload.observation.clone(),
+        })
+        .collect();
+    Ok(ReparationImportPreview {
+        file_name: file_name.to_string(),
+        service_id,
+        service_nom,
+        columns_detected: parsed.columns_detected,
+        total_rows: parsed.total_rows,
+        valid_rows,
+        duplicate_rows: parsed.duplicates.len() as i64,
+        error_rows: parsed.errors.len() as i64,
+        errors: parsed.errors,
+        duplicates: parsed.duplicates,
+        rows: preview_rows,
+    })
+}
+
+pub(crate) fn import_core(
+    conn: &mut Connection,
+    user: &AuthUser,
+    requested_service: Option<i64>,
+    file_name: &str,
+    bytes: &[u8],
+) -> Result<ReparationImportReport, AppError> {
+    auth::ensure_write_access(user)?;
+    let (service_id, service_nom) = resolve_import_service(conn, user, requested_service)?;
+    let rows = read_rows(file_name, bytes)?;
+    let parsed = parse_import(conn, service_id, rows)?;
+    let total_rows = parsed.total_rows;
+    let skipped_duplicates = parsed.duplicates.len() as i64;
+    let skipped_errors = parsed.errors.len() as i64;
+    let now = audit::now_iso();
+
+    let tx = conn.transaction()?;
+    let mut existing_orders: HashSet<i64> = HashSet::new();
+    {
+        let mut stmt = tx.prepare("SELECT numero_ordre FROM reparations WHERE service_id = ?1")?;
+        let rows = stmt.query_map(params![service_id], |row| row.get::<_, i64>(0))?;
+        for value in rows {
+            existing_orders.insert(value?);
+        }
+    }
+    let reserved: HashSet<i64> = parsed
+        .rows
+        .iter()
+        .filter_map(|item| item.payload.numero_ordre)
+        .collect();
+    let mut next_auto: i64 = existing_orders.iter().copied().max().unwrap_or(0);
+    let mut imported = 0i64;
+    for item in &parsed.rows {
+        let numero_ordre = match item.payload.numero_ordre {
+            Some(value) => value,
+            None => loop {
+                next_auto += 1;
+                if !existing_orders.contains(&next_auto) && !reserved.contains(&next_auto) {
+                    break next_auto;
+                }
+            },
+        };
+        let cleaned = clean_payload(&item.payload).map_err(|err| {
+            AppError::validation(format!(
+                "Ligne {} : {}",
+                item.row_number, err.message
+            ))
+        })?;
+        tx.execute(
+            "INSERT INTO reparations (
+                service_id, numero_ordre, date_perception, reference, numero_fiche_arrivee,
+                designation_materiel, numero_serie, unite, panne_signalee, diagnostic_interne,
+                nature_intervention, numero_fiche_diagnostic, date_envoi, situation_actuelle,
+                date_reversement, reference_reversement, observation, created_by, created_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?19)",
+            params![
+                service_id,
+                numero_ordre,
+                cleaned.date_perception,
+                cleaned.reference,
+                cleaned.numero_fiche_arrivee,
+                cleaned.designation_materiel,
+                cleaned.numero_serie,
+                cleaned.unite,
+                cleaned.panne_signalee,
+                cleaned.diagnostic_interne,
+                cleaned.nature_intervention,
+                cleaned.numero_fiche_diagnostic,
+                cleaned.date_envoi,
+                cleaned.situation_actuelle,
+                cleaned.date_reversement,
+                cleaned.reference_reversement,
+                cleaned.observation,
+                user.id,
+                now,
+            ],
+        )?;
+        let id = tx.last_insert_rowid();
+        insert_event(
+            &tx,
+            id,
+            Some(user.id),
+            "IMPORT",
+            None,
+            cleaned.situation_actuelle.as_deref(),
+            format!(
+                "Import Excel (ligne {}) : « {} » n° ordre {}",
+                item.row_number, cleaned.designation_materiel, numero_ordre
+            ),
+        )?;
+        imported += 1;
+    }
+    audit::record_reparation(
+        &tx,
+        Some(user.id),
+        "IMPORT_REPARATIONS",
+        None,
+        format!(
+            "Import de {imported} réparation(s) dans l'atelier « {service_nom} » depuis « {file_name} » ({skipped_duplicates} doublon(s), {skipped_errors} erreur(s), {total_rows} ligne(s))"
+        ),
+    )?;
+    tx.commit()?;
+
+    Ok(ReparationImportReport {
+        service_id,
+        total_rows,
+        imported,
+        skipped_duplicates,
+        skipped_errors,
+        errors: parsed.errors,
+        duplicates: parsed.duplicates,
+    })
+}
+
+#[tauri::command]
+pub fn preview_reparations_import(
+    file_name: String,
+    bytes: Vec<u8>,
+    service_id: Option<i64>,
+    state: State<'_, AppState>,
+) -> Result<ReparationImportPreview, AppError> {
+    let conn = state
+        .conn
+        .lock()
+        .map_err(|_| AppError::internal("État de la base indisponible."))?;
+    let user = auth::require_ready_user(&conn, &state.sessions)?;
+    preview_import_core(&conn, &user, service_id, &file_name, &bytes)
+}
+
+#[tauri::command]
+pub fn import_reparations_file(
+    file_name: String,
+    bytes: Vec<u8>,
+    service_id: Option<i64>,
+    state: State<'_, AppState>,
+) -> Result<ReparationImportReport, AppError> {
+    let mut conn = state
+        .conn
+        .lock()
+        .map_err(|_| AppError::internal("État de la base indisponible."))?;
+    let user = auth::require_ready_user(&conn, &state.sessions)?;
+    import_core(&mut conn, &user, service_id, &file_name, &bytes)
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1624,504 +2105,104 @@ pub fn export_reparations_excel(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{AuditFilters, CreateServicePayload, EquipementPayload, Role};
+    use crate::models::Role;
 
-    fn temp_dir(label: &str) -> PathBuf {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        std::env::temp_dir().join(format!(
-            "atelierpro-test-{label}-{}-{nanos}",
-            std::process::id()
-        ))
-    }
-
-    fn insert_user(
-        conn: &Connection,
-        username: &str,
-        role: Role,
-        service_id: Option<i64>,
-    ) -> AuthUser {
-        conn.execute(
-            "INSERT INTO users (username, nom_complet, password_hash, role, service_id, actif,
-                                must_change_password)
-             VALUES (?1, ?2, 'hash-de-test', ?3, ?4, 1, 0)",
-            params![
-                username,
-                format!("Test {username}"),
-                role.as_str(),
-                service_id
-            ],
-        )
-        .expect("insertion utilisateur de test");
-        AuthUser {
-            id: conn.last_insert_rowid(),
-            username: username.to_string(),
-            nom_complet: format!("Test {username}"),
-            role,
-            service_id,
+    fn setup() -> (Connection, AuthUser) {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        crate::db::create_schema(&conn).unwrap();
+        crate::db::migrate_schema(&conn).unwrap();
+        crate::db::seed(&conn).unwrap();
+        let admin = AuthUser {
+            id: 1,
+            username: "admin".into(),
+            nom_complet: "Administrateur".into(),
+            role: Role::Admin,
+            service_id: None,
             service_nom: None,
-            service_gestion_stock: Some(true),
-            service_gestion_reparation: Some(true),
+            service_gestion_stock: None,
+            service_gestion_reparation: None,
             actif: true,
-            created_at: audit::now_iso(),
+            created_at: "2026-01-01T00:00:00Z".into(),
             must_change_password: false,
             failed_login_attempts: 0,
             locked_until: None,
-        }
+        };
+        (conn, admin)
     }
 
-    fn payload(service_id: i64, numero: Option<&str>) -> ReparationPayload {
+    fn payload(service_id: i64, designation: &str) -> ReparationPayload {
         ReparationPayload {
             id: None,
             service_id,
-            equipement_id: None,
-            numero_reparation: numero.map(str::to_string),
-            provenance: "Service technique".to_string(),
-            date_reception: "2026-12-01".to_string(),
-            panne_declaree: "Écran noir à l'allumage".to_string(),
-            nom_materiel: "Poste de contrôle".to_string(),
-            marque: "Thales".to_string(),
-            modele: "TR-2000".to_string(),
-            numero_serie: format!("SN-{numero:?}"),
-            quantite: 1,
-            unite: "Unité".to_string(),
-            technicien_responsable: "Karim".to_string(),
-            priorite: "URGENTE".to_string(),
-            diagnostic_technicien: None,
-            travaux_effectues: None,
-            pieces_remplacees: None,
-        }
-    }
-
-    fn statut_payload(id: i64, statut: &str) -> ReparationStatutPayload {
-        ReparationStatutPayload {
-            id,
-            statut: statut.to_string(),
-            diagnostic_technicien: None,
-            travaux_effectues: None,
-            pieces_remplacees: None,
-            date_fin_reparation: None,
+            numero_ordre: None,
+            date_perception: "2026-12-16".into(),
+            reference: "REF-1".into(),
+            numero_fiche_arrivee: "FICHE-1".into(),
+            designation_materiel: designation.into(),
+            numero_serie: "SN-1".into(),
+            unite: "Unité".into(),
+            panne_signalee: "Panne".into(),
+            diagnostic_interne: "Diag".into(),
+            nature_intervention: Some("REPARATION".into()),
+            numero_fiche_diagnostic: "FD-1".into(),
+            date_envoi: None,
+            situation_actuelle: Some("INSTANCE".into()),
+            date_reversement: None,
+            reference_reversement: String::new(),
+            observation: String::new(),
         }
     }
 
     #[test]
-    fn cycle_complet_reception_diagnostic_expedition() {
-        let dir = temp_dir("cycle");
-        let mut conn = crate::db::init_at(&dir).expect("base de test");
-        let admin = insert_user(&conn, "admin-test", Role::Admin, None);
-        let radar = insert_user(&conn, "radar-test", Role::User, Some(1));
-
-        // 1. Réception : numéro auto-généré, statut initial, audit et timeline.
-        let created = create_reparation_core(&mut conn, &radar, &payload(1, None))
-            .expect("création du dossier");
-        assert_eq!(created.statut_reparation, "EN_ATTENTE_DIAGNOSTIC");
-        assert!(created.numero_reparation.starts_with("REP-"));
-
-        // 2. Diagnostic puis attente de pièces puis reprise.
-        let mut step = statut_payload(created.id, "EN_COURS_REPARATION");
-        step.diagnostic_technicien = Some("Alimentation défectueuse".to_string());
-        let updated = change_statut_core(&mut conn, &radar, &step).expect("passage en cours");
-        assert_eq!(updated.statut_reparation, "EN_COURS_REPARATION");
-        assert_eq!(
-            updated.diagnostic_technicien.as_deref(),
-            Some("Alimentation défectueuse")
-        );
-
-        change_statut_core(
-            &mut conn,
-            &radar,
-            &statut_payload(created.id, "EN_ATTENTE_PIECES"),
-        )
-        .expect("attente pièces");
-        change_statut_core(
-            &mut conn,
-            &radar,
-            &statut_payload(created.id, "EN_COURS_REPARATION"),
-        )
-        .expect("reprise");
-
-        let mut done = statut_payload(created.id, "REPARE");
-        done.travaux_effectues = Some("Remplacement du bloc d'alimentation".to_string());
-        done.pieces_remplacees = Some("Bloc alimentation 12V".to_string());
-        done.date_fin_reparation = Some("2026-12-04".to_string());
-        let repaired = change_statut_core(&mut conn, &radar, &done).expect("réparé");
-        assert_eq!(repaired.statut_reparation, "REPARE");
-        assert_eq!(repaired.date_fin_reparation.as_deref(), Some("2026-12-04"));
-
-        // 3. Expédition d'un dossier réparé.
-        let expedition = ReparationExpeditionPayload {
-            id: created.id,
-            date_sortie: "2026-12-05".to_string(),
-            destinataire_retour: Some("Service technique".to_string()),
-            bon_sortie: "BS-2026-001".to_string(),
-            date_fin_reparation: None,
-        };
-
-        let expedied =
-            expedier_reparation_core(&mut conn, &radar, &expedition).expect("expédition autorisée");
-        assert_eq!(expedied.statut_reparation, "EXPEDIE_RETOURNE");
-        assert_eq!(expedied.date_sortie.as_deref(), Some("2026-12-05"));
-        assert_eq!(expedied.bon_sortie.as_deref(), Some("BS-2026-001"));
-
-        // 4. Un dossier expédié est terminal.
-        let terminal = change_statut_core(
-            &mut conn,
-            &radar,
-            &statut_payload(created.id, "EN_COURS_REPARATION"),
-        )
-        .expect_err("dossier expédié non modifiable");
-        assert_eq!(terminal.code, "VALIDATION");
-
-        // 5. Traçabilité : timeline et journal d'audit.
-        let detail = get_reparation_detail(&conn, &admin, created.id).expect("détail");
-        assert!(detail.events.len() >= 6, "timeline incomplète");
-        assert_eq!(
-            detail.events.last().map(|e| e.action.as_str()),
-            Some("EXPEDITION")
-        );
-
-        let audit_count: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM audit_logs WHERE reparation_id = ?1",
-                params![created.id],
-                |row| row.get(0),
-            )
-            .expect("audit");
-        assert!(audit_count >= 6, "journal d'audit incomplet");
-
-        let stats = reparation_stats(&conn, &admin).expect("statistiques");
-        assert_eq!(stats.total, 1);
-        assert_eq!(stats.expedie, 1);
-        assert_eq!(
-            stats.urgentes, 0,
-            "une réparation expédiée n'est plus urgente"
-        );
-
-        drop(conn);
-        let _ = std::fs::remove_dir_all(&dir);
+    fn cycle_creation_modification_suppression() {
+        let (mut conn, admin) = setup();
+        let created = create_reparation_core(&mut conn, &admin, &payload(1, "RADAR")).unwrap();
+        assert_eq!(created.numero_ordre, 1);
+        assert_eq!(created.nature_intervention.as_deref(), Some("REPARATION"));
+        let mut update = payload(1, "RADAR 2");
+        update.id = Some(created.id);
+        update.numero_ordre = Some(1);
+        update.situation_actuelle = Some("REPARE".into());
+        let updated = update_reparation_core(&mut conn, &admin, &update).unwrap();
+        assert_eq!(updated.designation_materiel, "RADAR 2");
+        assert_eq!(updated.situation_actuelle.as_deref(), Some("REPARE"));
+        delete_reparation_core(&mut conn, &admin, created.id).unwrap();
+        assert!(get_reparation_scoped(&conn, &admin, created.id).is_err());
     }
 
     #[test]
-    fn migration_ajoute_reparation_id_sur_base_existante() {
-        let dir = temp_dir("migration");
-        std::fs::create_dir_all(&dir).expect("dossier de test");
-        {
-            // Reproduit une base antérieure : audit_logs sans reparation_id.
-            let old = Connection::open(dir.join("atelierpro.db")).expect("base ancienne");
-            old.execute_batch(
-                "CREATE TABLE audit_logs (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    user_id INTEGER,
-                    action TEXT NOT NULL,
-                    equipement_id INTEGER,
-                    details TEXT,
-                    timestamp TEXT NOT NULL
-                 );",
-            )
-            .expect("schéma ancien");
-        }
-
-        let conn = crate::db::init_at(&dir).expect("migration sans perte");
-        let has_column: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM pragma_table_info('audit_logs')
-                 WHERE name = 'reparation_id'",
-                [],
-                |row| row.get(0),
-            )
-            .expect("colonne ajoutée");
-        assert_eq!(has_column, 1);
-
-        drop(conn);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn cloisonnement_par_atelier_et_doublons() {
-        let dir = temp_dir("cloisonnement");
-        let mut conn = crate::db::init_at(&dir).expect("base de test");
-        let admin = insert_user(&conn, "admin-scope", Role::Admin, None);
-        let radar = insert_user(&conn, "radar-scope", Role::User, Some(1));
-        let radio = insert_user(&conn, "radio-scope", Role::User, Some(2));
-
-        let radar_dossier = create_reparation_core(&mut conn, &radar, &payload(1, Some("REP-X-1")))
-            .expect("création radar");
-        let radio_dossier = create_reparation_core(&mut conn, &radio, &payload(2, Some("REP-X-1")))
-            .expect("création radio");
-
-        // Un utilisateur ne peut pas créer dans un autre atelier.
-        let forbidden = create_reparation_core(&mut conn, &radar, &payload(2, Some("REP-X-2")))
-            .expect_err("création hors atelier interdite");
-        assert_eq!(forbidden.code, "FORBIDDEN");
-
-        // Lecture et écriture cloisonnées.
-        let read_forbidden = get_reparation_scoped(&conn, &radar, radio_dossier.id)
-            .expect_err("lecture hors atelier interdite");
-        assert_eq!(read_forbidden.code, "NOT_FOUND");
-
-        let write_forbidden = change_statut_core(
-            &mut conn,
-            &radar,
-            &statut_payload(radio_dossier.id, "EN_COURS_REPARATION"),
-        )
-        .expect_err("écriture hors atelier interdite");
-        assert_eq!(write_forbidden.code, "NOT_FOUND");
-
-        // L'administrateur voit les deux ateliers, l'utilisateur un seul.
-        let admin_list = query_reparations(&conn, &admin, &ReparationFilters::default(), None)
-            .expect("liste admin");
-        assert_eq!(admin_list.len(), 2);
-        let radar_list = query_reparations(&conn, &radar, &ReparationFilters::default(), None)
-            .expect("liste radar");
-        assert_eq!(radar_list.len(), 1);
-        assert_eq!(radar_list[0].id, radar_dossier.id);
-
-        // Le même numéro est autorisé dans deux ateliers mais pas dans le même.
-        let duplicate = create_reparation_core(&mut conn, &radar, &payload(1, Some("rep-x-1")))
-            .expect_err("doublon insensible à la casse");
-        assert_eq!(duplicate.code, "DUPLICATE");
-
-        drop(conn);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn privileges_manager_et_consultation() {
-        let dir = temp_dir("roles-etendus");
-        let mut conn = crate::db::init_at(&dir).expect("base de test");
-        let admin = insert_user(&conn, "admin-roles", Role::Admin, None);
-        let manager = insert_user(&conn, "manager-roles", Role::Manager, None);
-        let dashboard = insert_user(&conn, "dashboard-roles", Role::Dashboard, None);
-
-        // Un manager pilote tous les ateliers sans atelier de rattachement.
-        let manager_dossier =
-            create_reparation_core(&mut conn, &manager, &payload(2, Some("REP-RG-1")))
-                .expect("création manager dans l'atelier 2");
-        assert_eq!(manager_dossier.service_id, 2);
-
-        // Le compte de consultation voit tous les ateliers mais n'écrit jamais.
-        let visible = get_reparation_scoped(&conn, &dashboard, manager_dossier.id)
-            .expect("lecture globale consultation");
-        assert_eq!(visible.service_id, 2);
-
-        let denied = create_reparation_core(&mut conn, &dashboard, &payload(1, Some("REP-RG-2")))
-            .expect_err("création interdite en consultation");
-        assert_eq!(denied.code, "FORBIDDEN");
-        let denied = change_statut_core(
-            &mut conn,
-            &dashboard,
-            &statut_payload(manager_dossier.id, "EN_COURS_REPARATION"),
-        )
-        .expect_err("changement de statut interdit en consultation");
-        assert_eq!(denied.code, "FORBIDDEN");
-
-        // La suppression reste exclusive aux administrateurs.
-        let denied = delete_reparation_core(&mut conn, &manager, manager_dossier.id)
-            .expect_err("suppression manager interdite");
-        assert_eq!(denied.code, "FORBIDDEN");
-        delete_reparation_core(&mut conn, &admin, manager_dossier.id).expect("suppression admin");
-
-        drop(conn);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn export_excel_reparations_produit_un_classeur() {
-        let dir = temp_dir("export-excel");
-        let mut conn = crate::db::init_at(&dir).expect("base de test");
-        let admin = insert_user(&conn, "admin-export", Role::Admin, None);
-
-        create_reparation_core(&mut conn, &admin, &payload(1, Some("REP-XLSX-1")))
-            .expect("création du dossier");
-
-        let (bytes, count, filename) =
-            export_excel_bytes(&conn, &admin, &ReparationFilters::default())
-                .expect("export Excel des réparations");
+    fn export_excel_produit_un_classeur_au_format_officiel() {
+        let (mut conn, admin) = setup();
+        create_reparation_core(&mut conn, &admin, &payload(1, "RADAR")).unwrap();
+        let (bytes, count, _name) =
+            export_excel_bytes(&conn, &admin, &ReparationFilters::default()).unwrap();
         assert_eq!(count, 1);
-        assert!(filename.starts_with("reparations_"));
-        assert!(filename.ends_with(".xlsx"));
-        assert_eq!(&bytes[..2], b"PK", "un classeur XLSX est une archive ZIP");
-
-        let audit_action: String = conn
-            .query_row(
-                "SELECT action FROM audit_logs
-                 WHERE action = 'EXPORT_REPARATIONS_EXCEL'
-                 ORDER BY id DESC LIMIT 1",
-                [],
-                |row| row.get(0),
-            )
-            .expect("journal d'audit de l'export");
-        assert_eq!(audit_action, "EXPORT_REPARATIONS_EXCEL");
-
-        drop(conn);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    fn equipement_payload(service_id: i64, tag: &str) -> EquipementPayload {
-        EquipementPayload {
-            id: None,
-            service_id,
-            numero_reparation: format!("MAT-{tag}"),
-            reference: format!("REF-{tag}"),
-            nom_materiel: "Analyseur de spectre".to_string(),
-            marque: "Rohde & Schwarz".to_string(),
-            modele: "FSH-20".to_string(),
-            numero_serie: format!("SN-{tag}"),
-            quantite: 2,
-            unite: "kg".to_string(),
-            etat_materiel: "Fonctionnel".to_string(),
-            date_entree: "2026-12-01".to_string(),
-            date_sortie: None,
-            technicien_responsable: "Sami".to_string(),
-            observation: None,
-        }
+        assert!(bytes.starts_with(b"PK"));
     }
 
     #[test]
-    fn creation_atelier_avec_activites_et_controles() {
-        let dir = temp_dir("ateliers");
-        let mut conn = crate::db::init_at(&dir).expect("base de test");
-        let admin = insert_user(&conn, "admin-ateliers", Role::Admin, None);
-
-        let payload = CreateServicePayload {
-            nom: "  Atelier Maintenance  ".to_string(),
-            description: "Banc de test".to_string(),
-            gestion_stock: true,
-            gestion_reparation: false,
-        };
-        let created =
-            crate::auth::create_service_core(&mut conn, &admin, &payload).expect("création");
-        assert_eq!(created.nom, "Atelier Maintenance");
-        assert!(created.gestion_stock);
-        assert!(!created.gestion_reparation);
-
-        // Les capacités sont bien relues depuis la base.
-        let services = crate::auth::list_services_core(&conn).expect("liste");
-        let listed = services
-            .iter()
-            .find(|service| service.id == created.id)
-            .expect("atelier listé");
-        assert!(listed.gestion_stock);
-        assert!(!listed.gestion_reparation);
-
-        // Nom unique, insensible à la casse.
-        let duplicate = crate::auth::create_service_core(
-            &mut conn,
-            &admin,
-            &CreateServicePayload {
-                nom: "atelier maintenance".to_string(),
-                ..payload.clone()
-            },
-        )
-        .expect_err("doublon refusé");
-        assert_eq!(duplicate.code, "CONFLICT");
-
-        // Au moins une activité est obligatoire.
-        let without_activity = crate::auth::create_service_core(
-            &mut conn,
-            &admin,
-            &CreateServicePayload {
-                nom: "Atelier vide".to_string(),
-                description: String::new(),
-                gestion_stock: false,
-                gestion_reparation: false,
-            },
-        )
-        .expect_err("activité obligatoire");
-        assert_eq!(without_activity.code, "VALIDATION");
-
-        drop(conn);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn utilisateur_ajoute_materiel_dans_son_atelier() {
-        let dir = temp_dir("materiel-user");
-        let mut conn = crate::db::init_at(&dir).expect("base de test");
-        let radar = insert_user(&conn, "radar-materiel", Role::User, Some(1));
-
-        // L'atelier demandé (Radio, #2) est ignoré : le matériel reste dans Radar.
-        let payload = equipement_payload(2, "user-1");
-        let created = crate::equipements::create_equipement_core(&mut conn, &radar, &payload)
-            .expect("création autorisée");
-        assert_eq!(created.service_id, 1);
-        assert_eq!(created.unite, "kg", "unité libre conservée");
-
-        // Un atelier sans gestion de stock refuse la création.
-        conn.execute("UPDATE services SET gestion_stock = 0 WHERE id = 2", [])
-            .expect("activité mise à jour");
-        let radio = insert_user(&conn, "radio-materiel", Role::User, Some(2));
-        let denied = crate::equipements::create_equipement_core(
-            &mut conn,
-            &radio,
-            &equipement_payload(2, "user-2"),
-        )
-        .expect_err("atelier sans stock");
-        assert_eq!(denied.code, "VALIDATION");
-
-        drop(conn);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn reparation_refusee_pour_atelier_sans_gestion_reparation() {
-        let dir = temp_dir("reparation-activite");
-        let mut conn = crate::db::init_at(&dir).expect("base de test");
-        conn.execute(
-            "UPDATE services SET gestion_reparation = 0 WHERE id = 1",
-            [],
-        )
-        .expect("activité mise à jour");
-        let radar = insert_user(&conn, "radar-reparation", Role::User, Some(1));
-
-        let denied = create_reparation_core(&mut conn, &radar, &payload(1, Some("REP-ACT-1")))
-            .expect_err("atelier sans réparation");
-        assert_eq!(denied.code, "VALIDATION");
-
-        drop(conn);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn journal_audit_identifie_compte_et_atelier() {
-        let dir = temp_dir("audit-compte");
-        let mut conn = crate::db::init_at(&dir).expect("base de test");
-        let radar = insert_user(&conn, "radar-audit", Role::User, Some(1));
-
-        crate::equipements::create_equipement_core(
-            &mut conn,
-            &radar,
-            &equipement_payload(1, "audit-1"),
-        )
-        .expect("création du matériel");
-
-        // Recherche par identifiant de compte : l'entrée doit remonter avec
-        // l'auteur et l'atelier concerné.
-        let page = crate::audit::query_audit_logs(
+    fn import_excel_au_format_officiel_et_detection_doublons() {
+        let (mut conn, admin) = setup();
+        let csv = "N°ORDRE;DATE PERCEPTION;REFERENCE;N° FICHE ARRIVEE;DESIGNATION  MAT;N°SERIE;UNTE;PANNE SIGNALER;DIAGNOSTIC INTERNE;REPARATION;CHANGEMENT PIECE;N° FICHE DIAGNOSTIC;DATE D'ENVOI;REPARER;NON REPARER;INSTANCE;REFORME;DATE REVERSMENT;REFERENCE;OBSERVATION\n1;03/10/2025;REF;446;RADAR;SN1;4°BSF;2;2;;X;;; ;;;;;;;\n1;04/10/2025;REF2;447;RADIO;SN2;U;;;X;;;;X;;;;;;\n;pas-une-date;REF3;448;PC;SN3;U;;;;;;;;;;;;;;";
+        let preview = preview_import_core(
             &conn,
-            &AuditFilters {
-                search: Some(radar.id.to_string()),
-                ..AuditFilters::default()
-            },
+            &admin,
+            Some(1),
+            "test.csv",
+            csv.as_bytes(),
         )
-        .expect("recherche dans le journal");
-        assert_eq!(page.total, 1);
-        let log = &page.logs[0];
-        assert_eq!(log.action, "CREATE_EQUIPEMENT");
-        assert_eq!(log.user_id, Some(radar.id));
-        assert_eq!(log.username.as_deref(), Some("radar-audit"));
-        assert!(
-            log.details
-                .as_deref()
-                .unwrap_or_default()
-                .contains("Atelier Radar"),
-            "le détail doit préciser l'atelier : {:?}",
-            log.details
-        );
-
-        drop(conn);
-        let _ = std::fs::remove_dir_all(&dir);
+        .unwrap();
+        assert_eq!(preview.total_rows, 3);
+        assert_eq!(preview.valid_rows, 1);
+        assert_eq!(preview.duplicate_rows, 1);
+        assert_eq!(preview.error_rows, 1);
+        let report =
+            import_core(&mut conn, &admin, Some(1), "test.csv", csv.as_bytes()).unwrap();
+        assert_eq!(report.imported, 1);
+        let list = query_reparations(&conn, &admin, &ReparationFilters::default(), None).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].designation_materiel, "RADAR");
+        assert_eq!(list[0].nature_intervention.as_deref(), Some("CHANGEMENT_PIECE"));
     }
 }

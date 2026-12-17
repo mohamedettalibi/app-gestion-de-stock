@@ -1,47 +1,33 @@
 import { useEffect, useState } from "react";
 import {
-  ArrowRightLeft,
-  Building2,
   CalendarDays,
-  CheckCircle2,
   ClipboardList,
   FileText,
   Hash,
-  PackageCheck,
   Pencil,
   Printer,
   Trash2,
-  UserRound,
   Wrench,
 } from "lucide-react";
 import { api, ApiError } from "../lib/api";
 import { formatDate, formatDateTime } from "../lib/format";
 import {
-  prioriteLabel,
-  REPARATION_PRIORITE_TONES,
-  REPARATION_STATUT_TONES,
-  statutLabel,
+  natureLabel,
+  REPARATION_NATURE_TONES,
+  REPARATION_SITUATION_TONES,
+  situationLabel,
 } from "../lib/reparation";
 import { serviceMeta } from "../lib/theme";
-import type {
-  Reparation,
-  ReparationDetail,
-  ReparationEvent,
-} from "../types";
-import {
-  Badge,
-  Button,
-  DetailItem,
-  LoadingState,
-  Modal,
-} from "./ui";
+import type { Reparation, ReparationDetail, ReparationEvent } from "../types";
+import { Badge, Button, DetailItem, LoadingState, Modal } from "./ui";
 
-const EVENT_META: Record<string, { label: string; tone: "slate" | "brand" | "emerald" | "amber" | "rose" | "sky" | "violet" | "zinc" }> = {
-  CREATION: { label: "Réception", tone: "sky" },
+const EVENT_META: Record<
+  string,
+  { label: string; tone: "slate" | "brand" | "emerald" | "amber" | "rose" | "sky" | "violet" | "zinc" }
+> = {
+  CREATION: { label: "Création", tone: "sky" },
+  IMPORT: { label: "Import Excel", tone: "violet" },
   MODIFICATION: { label: "Modification", tone: "slate" },
-  STATUT_CHANGE: { label: "Changement de statut", tone: "amber" },
-  VALIDATION: { label: "Validation", tone: "emerald" },
-  EXPEDITION: { label: "Expédition", tone: "violet" },
 };
 
 function EventRow({ event }: { event: ReparationEvent }) {
@@ -65,6 +51,26 @@ function EventRow({ event }: { event: ReparationEvent }) {
   );
 }
 
+function Block({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div className="rounded-xl border border-ink-100 bg-ink-50/30 p-4">
+      <p className="mb-2 text-[10px] font-bold uppercase tracking-[0.12em] text-ink-400">
+        {title}
+      </p>
+      <div className="space-y-1.5 text-xs text-ink-700">{children}</div>
+    </div>
+  );
+}
+
+function Line({ label, value }: { label: string; value?: string | null }) {
+  return (
+    <div className="flex justify-between gap-4">
+      <span className="text-ink-400">{label}</span>
+      <span className="text-right font-medium text-ink-800">{value || "—"}</span>
+    </div>
+  );
+}
+
 export function ReparationDetailModal({
   open,
   onClose,
@@ -73,8 +79,6 @@ export function ReparationDetailModal({
   canDelete,
   onEdit,
   onRequestDelete,
-  onOpenStatut,
-  onOpenExpedition,
 }: {
   open: boolean;
   onClose: () => void;
@@ -83,8 +87,6 @@ export function ReparationDetailModal({
   canDelete: boolean;
   onEdit: (reparation: Reparation) => void;
   onRequestDelete: (reparation: Reparation) => void;
-  onOpenStatut: (reparation: Reparation) => void;
-  onOpenExpedition: (reparation: Reparation) => void;
 }) {
   const [detail, setDetail] = useState<ReparationDetail | null>(null);
   const [loading, setLoading] = useState(false);
@@ -122,11 +124,6 @@ export function ReparationDetailModal({
   const events = detail?.events ?? [];
   const meta = serviceMeta(current.serviceNom);
   const ServiceIcon = meta.icon;
-  const canExpedite =
-    canEdit &&
-    (current.statutReparation === "REPARE" ||
-      current.statutReparation === "IRREPARABLE") &&
-    !current.dateSortie;
 
   return (
     <Modal
@@ -134,8 +131,8 @@ export function ReparationDetailModal({
       onClose={onClose}
       size="3xl"
       icon={<ClipboardList size={19} />}
-      title={`Dossier ${current.numeroReparation}`}
-      subtitle={`${current.nomMateriel} · ${statutLabel(current.statutReparation)}`}
+      title={`Dossier n° ordre ${current.numeroOrdre}`}
+      subtitle={`${current.designationMateriel} · ${current.serviceNom}`}
       footer={
         <>
           <Button variant="ghost" leftIcon={<Printer size={15} />} onClick={() => window.print()}>
@@ -160,27 +157,6 @@ export function ReparationDetailModal({
               Modifier
             </Button>
           ) : null}
-          {canExpedite ? (
-            <Button
-              leftIcon={<PackageCheck size={15} />}
-              onClick={() => onOpenExpedition(current)}
-            >
-              Expédier
-            </Button>
-          ) : canEdit ? (
-            <Button
-              variant="secondary"
-              leftIcon={<ArrowRightLeft size={15} />}
-              onClick={() => onOpenStatut(current)}
-              disabled={
-                current.statutReparation === "REPARE" ||
-                current.statutReparation === "IRREPARABLE" ||
-                current.statutReparation === "EXPEDIE_RETOURNE"
-              }
-            >
-              Changer le statut
-            </Button>
-          ) : null}
           <Button variant="secondary" onClick={onClose}>
             Fermer
           </Button>
@@ -203,7 +179,7 @@ export function ReparationDetailModal({
               <div>
                 <p className="text-base font-bold tracking-tight text-ink-950">AtelierPro</p>
                 <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-ink-400">
-                  Gestion des réparations
+                  Suivi des réparations
                 </p>
               </div>
             </div>
@@ -212,7 +188,7 @@ export function ReparationDetailModal({
                 Fiche de réparation
               </p>
               <p className="mt-1 font-mono text-xs font-semibold text-ink-700">
-                {current.numeroReparation}
+                N°ORDRE {current.numeroOrdre}
               </p>
               <p className="mt-0.5 text-[10px] text-ink-400">
                 Éditée le {formatDateTime(new Date().toISOString())}
@@ -230,105 +206,81 @@ export function ReparationDetailModal({
               <div>
                 <p className="text-sm font-bold text-ink-900">{current.serviceNom}</p>
                 <p className="text-[11px] text-ink-500">
-                  Provenance : {current.provenance}
+                  Date perception : {formatDate(current.datePerception)}
                 </p>
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <Badge tone={REPARATION_STATUT_TONES[current.statutReparation]}>
-                {statutLabel(current.statutReparation)}
-              </Badge>
-              <Badge tone={REPARATION_PRIORITE_TONES[current.priorite]} dot={false}>
-                Priorité {prioriteLabel(current.priorite)}
-              </Badge>
+              {current.situationActuelle ? (
+                <Badge tone={REPARATION_SITUATION_TONES[current.situationActuelle]}>
+                  {situationLabel(current.situationActuelle)}
+                </Badge>
+              ) : (
+                <Badge tone="slate" dot={false}>
+                  En cours
+                </Badge>
+              )}
+              {current.natureIntervention ? (
+                <Badge tone={REPARATION_NATURE_TONES[current.natureIntervention]} dot={false}>
+                  {natureLabel(current.natureIntervention)}
+                </Badge>
+              ) : null}
             </div>
           </div>
 
           <dl className="mt-5 grid grid-cols-2 gap-4 sm:grid-cols-3">
             <DetailItem
-              label="Matériel"
+              label="Désignation matériel"
               icon={Wrench}
-              value={`${current.nomMateriel}${
-                current.marque || current.modele
-                  ? ` · ${[current.marque, current.modele].filter(Boolean).join(" ")}`
-                  : ""
-              }`}
+              value={current.designationMateriel}
             />
-            <DetailItem label="N° de série" icon={Hash} value={current.numeroSerie || "—"} />
+            <DetailItem label="N° série" icon={Hash} value={current.numeroSerie || "—"} />
+            <DetailItem label="Unité" icon={ClipboardList} value={current.unite || "—"} />
             <DetailItem
-              label="Quantité"
-              icon={ClipboardList}
-              value={`${current.quantite} ${current.unite}`}
-            />
-            <DetailItem
-              label="Date de réception"
+              label="Date perception"
               icon={CalendarDays}
-              value={formatDate(current.dateReception)}
+              value={formatDate(current.datePerception)}
             />
             <DetailItem
-              label="Technicien responsable"
-              icon={UserRound}
-              value={current.technicienResponsable}
-            />
-            <DetailItem
-              label="Équipement lié au stock"
-              icon={Building2}
-              value={
-                current.equipementNumero
-                  ? `${current.equipementNom ?? "Équipement"} (${current.equipementNumero})`
-                  : "Aucun lien"
-              }
-            />
-            <DetailItem
-              label="Fin de réparation"
-              icon={CheckCircle2}
-              value={formatDate(current.dateFinReparation)}
-            />
-            <DetailItem
-              label="Date de sortie"
-              icon={PackageCheck}
-              value={formatDate(current.dateSortie)}
-            />
-            <DetailItem
-              label="Bon de sortie"
+              label="Référence"
               icon={FileText}
-              value={current.bonSortie || "—"}
+              value={current.reference || "—"}
+            />
+            <DetailItem
+              label="N° fiche arrivée"
+              icon={FileText}
+              value={current.numeroFicheArrivee || "—"}
+            />
+            <DetailItem
+              label="N° fiche diagnostic"
+              icon={FileText}
+              value={current.numeroFicheDiagnostic || "—"}
+            />
+            <DetailItem
+              label="Date d'envoi"
+              icon={CalendarDays}
+              value={formatDate(current.dateEnvoi)}
+            />
+            <DetailItem
+              label="Date reversement"
+              icon={CalendarDays}
+              value={formatDate(current.dateReversement)}
             />
           </dl>
 
-          <div className="mt-5 space-y-3">
-            <div className="rounded-xl border border-ink-100 bg-ink-50/40 p-4">
-              <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-ink-400">
-                Panne déclarée
-              </p>
-              <p className="mt-1.5 whitespace-pre-wrap text-sm text-ink-700">
-                {current.panneDeclaree}
-              </p>
-            </div>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              {[
-                { label: "Diagnostic technicien", value: current.diagnosticTechnicien },
-                { label: "Travaux effectués", value: current.travauxEffectues },
-                { label: "Pièces remplacées", value: current.piecesRemplacees },
-              ].map((item) => (
-                <div key={item.label} className="rounded-xl border border-ink-100 p-3.5">
-                  <p className="text-[10px] font-bold uppercase tracking-[0.11em] text-ink-400">
-                    {item.label}
-                  </p>
-                  <p className="mt-1.5 whitespace-pre-wrap text-xs leading-relaxed text-ink-600">
-                    {item.value || "Non renseigné"}
-                  </p>
-                </div>
-              ))}
-            </div>
-            {current.destinataireRetour ? (
-              <div className="rounded-xl border border-ink-100 p-3.5">
-                <p className="text-[10px] font-bold uppercase tracking-[0.11em] text-ink-400">
-                  Destinataire du retour
-                </p>
-                <p className="mt-1.5 text-xs text-ink-600">{current.destinataireRetour}</p>
-              </div>
-            ) : null}
+          <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Block title="Panne signaler">
+              <p className="whitespace-pre-wrap">{current.panneSignalee || "Non renseigné"}</p>
+            </Block>
+            <Block title="Diagnostic interne">
+              <p className="whitespace-pre-wrap">{current.diagnosticInterne || "Non renseigné"}</p>
+            </Block>
+            <Block title="Référence (reversement)">
+              <p className="whitespace-pre-wrap">{current.referenceReversement || "—"}</p>
+            </Block>
+            <Block title="Observation">
+              <p className="whitespace-pre-wrap">{current.observation || "—"}</p>
+            </Block>
           </div>
 
           <div className="mt-5 border-t border-ink-100 pt-4">
@@ -344,17 +296,6 @@ export function ReparationDetailModal({
                 ))}
               </ol>
             )}
-          </div>
-
-          <div className="mt-6 grid grid-cols-2 gap-8 border-t border-dashed border-ink-200 pt-5 text-[10px] text-ink-400">
-            <div>
-              <p className="font-semibold uppercase tracking-wide">Réceptionné par</p>
-              <div className="mt-8 border-t border-ink-300" />
-            </div>
-            <div>
-              <p className="font-semibold uppercase tracking-wide">Restitué à</p>
-              <div className="mt-8 border-t border-ink-300" />
-            </div>
           </div>
         </div>
       )}

@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use axum::extract::{Path, Query, Request, State};
+use axum::extract::{Multipart, Path, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -25,7 +25,7 @@ use crate::models::{
     AuditFilters, AuditPage, AuthUser, BackupInfo, BackupSchedule, ChangePasswordPayload,
     CreateServicePayload, CreateUserPayload, DashboardStats, Equipement, EquipementFilters,
     EquipementPayload, InterventionPayload, Reparation, ReparationDetail,
-    ReparationExpeditionPayload, ReparationFilters, ReparationPayload, ReparationStatutPayload,
+    ReparationFilters, ReparationImportPreview, ReparationImportReport, ReparationPayload,
     ResetPasswordPayload, Service, SetUserActifPayload, UpdateBackupSchedulePayload,
     UpdateUserPayload,
 };
@@ -191,13 +191,10 @@ fn router(state: ApiState) -> Router {
                 .delete(delete_reparation),
         )
         .route(
-            "/api/reparations/{id}/statut",
-            post(change_reparation_statut),
+            "/api/reparations/import/preview",
+            post(preview_reparations_import),
         )
-        .route(
-            "/api/reparations/{id}/expedition",
-            post(expedier_reparation),
-        )
+        .route("/api/reparations/import", post(import_reparations))
         .route("/api/stats", get(dashboard_stats))
         .route("/api/users", get(list_users).post(create_user))
         .route("/api/users/{id}", put(update_user).delete(delete_user))
@@ -645,36 +642,97 @@ async fn update_reparation(
     Ok(Json(updated))
 }
 
-async fn change_reparation_statut(
-    State(state): State<ApiState>,
-    headers: HeaderMap,
-    Path(id): Path<i64>,
-    Json(mut payload): Json<ReparationStatutPayload>,
-) -> ApiResult<Json<Reparation>> {
-    let user = require_ready_user(&state, &headers)?;
-    payload.id = id;
-    let mut conn = state
-        .conn
-        .lock()
-        .map_err(|_| AppError::internal("État de la base indisponible."))?;
-    let updated = crate::reparations::change_statut_core(&mut conn, &user, &payload)?;
-    Ok(Json(updated))
+async fn read_import_multipart(
+    mut multipart: Multipart,
+) -> ApiResult<(String, Vec<u8>, Option<i64>)> {
+    let mut file_name: Option<String> = None;
+    let mut bytes: Option<Vec<u8>> = None;
+    let mut service_id: Option<i64> = None;
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|_| AppError::validation("Requête d'import invalide."))?
+    {
+        let name = field.name().unwrap_or("").to_string();
+        match name.as_str() {
+            "serviceId" => {
+                let text = field
+                    .text()
+                    .await
+                    .map_err(|_| AppError::validation("Atelier de destination invalide."))?;
+                if !text.trim().is_empty() {
+                    service_id = Some(text.trim().parse::<i64>().map_err(|_| {
+                        AppError::validation("Atelier de destination invalide.")
+                    })?);
+                }
+            }
+            "file" => {
+                let label = field
+                    .file_name()
+                    .map(|value| value.to_string())
+                    .unwrap_or_else(|| "import.xlsx".to_string());
+                let data = field
+                    .bytes()
+                    .await
+                    .map_err(|_| AppError::validation("Fichier d'import illisible."))?;
+                if data.len() > 20 * 1024 * 1024 {
+                    return Err(AppError::validation(
+                        "Le fichier dépasse la taille maximale autorisée (20 Mo).",
+                    ));
+                }
+                file_name = Some(label);
+                bytes = Some(data.to_vec());
+            }
+            _ => {}
+        }
+    }
+    let file_name = file_name
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| AppError::validation("Aucun fichier n'a été fourni."))?;
+    let bytes = bytes
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| AppError::validation("Le fichier fourni est vide."))?;
+    Ok((file_name, bytes, service_id))
 }
 
-async fn expedier_reparation(
+async fn preview_reparations_import(
     State(state): State<ApiState>,
     headers: HeaderMap,
-    Path(id): Path<i64>,
-    Json(mut payload): Json<ReparationExpeditionPayload>,
-) -> ApiResult<Json<Reparation>> {
+    multipart: Multipart,
+) -> ApiResult<Json<ReparationImportPreview>> {
     let user = require_ready_user(&state, &headers)?;
-    payload.id = id;
+    let (file_name, bytes, service_id) = read_import_multipart(multipart).await?;
+    let conn = state
+        .conn
+        .lock()
+        .map_err(|_| AppError::internal("État de la base indisponible."))?;
+    Ok(Json(crate::reparations::preview_import_core(
+        &conn,
+        &user,
+        service_id,
+        &file_name,
+        &bytes,
+    )?))
+}
+
+async fn import_reparations(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    multipart: Multipart,
+) -> ApiResult<Json<ReparationImportReport>> {
+    let user = require_ready_user(&state, &headers)?;
+    let (file_name, bytes, service_id) = read_import_multipart(multipart).await?;
     let mut conn = state
         .conn
         .lock()
         .map_err(|_| AppError::internal("État de la base indisponible."))?;
-    let updated = crate::reparations::expedier_reparation_core(&mut conn, &user, &payload)?;
-    Ok(Json(updated))
+    Ok(Json(crate::reparations::import_core(
+        &mut conn,
+        &user,
+        service_id,
+        &file_name,
+        &bytes,
+    )?))
 }
 
 async fn delete_reparation(

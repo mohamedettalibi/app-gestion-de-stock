@@ -66,7 +66,7 @@ pub fn init_at(data_dir: &Path) -> Result<Connection, AppError> {
     Ok(conn)
 }
 
-fn create_schema(conn: &Connection) -> Result<(), AppError> {
+pub(crate) fn create_schema(conn: &Connection) -> Result<(), AppError> {
     conn.execute_batch(
         r#"
         CREATE TABLE IF NOT EXISTS services (
@@ -128,41 +128,32 @@ fn create_schema(conn: &Connection) -> Result<(), AppError> {
             timestamp      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
         );
 
-        -- Dossiers de réparation : flux distinct du stock, avec un lien
-        -- facultatif vers un équipement du stock. Les 14 champs historiques de
-        -- `equipements` restent inchangés.
+        -- Dossiers de réparation alignés sur le modèle Excel officiel
+        -- « SUIVI REPARATIONS ATELIER » (16 colonnes métier + métadonnées).
         CREATE TABLE IF NOT EXISTS reparations (
-            id                    INTEGER PRIMARY KEY AUTOINCREMENT,
-            service_id            INTEGER NOT NULL REFERENCES services(id) ON DELETE RESTRICT,
-            equipement_id         INTEGER REFERENCES equipements(id) ON DELETE SET NULL,
-            numero_reparation     TEXT NOT NULL,
-            provenance            TEXT NOT NULL,
-            date_reception        TEXT NOT NULL,
-            panne_declaree        TEXT NOT NULL,
-            nom_materiel          TEXT NOT NULL,
-            marque                TEXT NOT NULL DEFAULT '',
-            modele                TEXT NOT NULL DEFAULT '',
-            numero_serie          TEXT NOT NULL DEFAULT '',
-            quantite              INTEGER NOT NULL DEFAULT 1 CHECK (quantite > 0),
-            unite                 TEXT NOT NULL DEFAULT 'Unité',
-            statut_reparation     TEXT NOT NULL DEFAULT 'EN_ATTENTE_DIAGNOSTIC'
-                                    CHECK (statut_reparation IN
-                                        ('EN_ATTENTE_DIAGNOSTIC', 'EN_COURS_REPARATION',
-                                         'EN_ATTENTE_PIECES', 'REPARE', 'IRREPARABLE',
-                                         'EXPEDIE_RETOURNE')),
-            diagnostic_technicien TEXT,
-            travaux_effectues     TEXT,
-            pieces_remplacees     TEXT,
-            technicien_responsable TEXT NOT NULL,
-            priorite              TEXT NOT NULL DEFAULT 'NORMALE'
-                                    CHECK (priorite IN ('NORMALE', 'URGENTE', 'CRITIQUE')),
-            date_fin_reparation   TEXT,
-            date_sortie           TEXT,
-            destinataire_retour   TEXT,
-            bon_sortie            TEXT,
-            created_by            INTEGER REFERENCES users(id) ON DELETE SET NULL,
-            created_at            TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
-            updated_at            TEXT
+            id                      INTEGER PRIMARY KEY AUTOINCREMENT,
+            service_id              INTEGER NOT NULL REFERENCES services(id) ON DELETE RESTRICT,
+            numero_ordre            INTEGER NOT NULL CHECK (numero_ordre > 0),
+            date_perception         TEXT NOT NULL,
+            reference               TEXT NOT NULL DEFAULT '',
+            numero_fiche_arrivee    TEXT NOT NULL DEFAULT '',
+            designation_materiel    TEXT NOT NULL,
+            numero_serie            TEXT NOT NULL DEFAULT '',
+            unite                   TEXT NOT NULL DEFAULT '',
+            panne_signalee          TEXT NOT NULL DEFAULT '',
+            diagnostic_interne      TEXT NOT NULL DEFAULT '',
+            nature_intervention     TEXT CHECK (nature_intervention IS NULL OR nature_intervention IN
+                                        ('REPARATION', 'CHANGEMENT_PIECE')),
+            numero_fiche_diagnostic TEXT NOT NULL DEFAULT '',
+            date_envoi              TEXT,
+            situation_actuelle      TEXT CHECK (situation_actuelle IS NULL OR situation_actuelle IN
+                                        ('REPARE', 'NON_REPARE', 'INSTANCE', 'REFORME')),
+            date_reversement        TEXT,
+            reference_reversement   TEXT NOT NULL DEFAULT '',
+            observation             TEXT NOT NULL DEFAULT '',
+            created_by              INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            created_at              TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+            updated_at              TEXT
         );
 
         -- Historique détaillé des changements de statut et des actions du
@@ -188,16 +179,8 @@ fn create_schema(conn: &Connection) -> Result<(), AppError> {
             ON audit_logs(timestamp DESC);
         CREATE INDEX IF NOT EXISTS idx_users_service
             ON users(service_id);
-        CREATE INDEX IF NOT EXISTS idx_reparations_statut
-            ON reparations(statut_reparation);
-        CREATE INDEX IF NOT EXISTS idx_reparations_priorite
-            ON reparations(priorite);
-        CREATE INDEX IF NOT EXISTS idx_reparations_date_reception
-            ON reparations(date_reception DESC);
         CREATE INDEX IF NOT EXISTS idx_reparation_events_dossier
             ON reparation_events(reparation_id, id);
-        CREATE UNIQUE INDEX IF NOT EXISTS idx_reparations_numero_service
-            ON reparations(service_id, numero_reparation COLLATE NOCASE);
 
         -- Planification des sauvegardes SQLite : une seule ligne de réglage,
         -- modifiable uniquement par un administrateur.
@@ -217,7 +200,7 @@ fn create_schema(conn: &Connection) -> Result<(), AppError> {
         INSERT OR IGNORE INTO backup_schedule (id, enabled, frequency)
         VALUES (1, 0, 'WEEKLY');
 
-        PRAGMA user_version = 7;
+        PRAGMA user_version = 8;
         "#,
     )?;
     Ok(())
@@ -371,6 +354,9 @@ pub(crate) fn migrate_schema(conn: &Connection) -> Result<(), AppError> {
         )?;
     }
 
+    // Migration du module Réparations vers le modèle Excel officiel.
+    // Les anciens dossiers éventuels sont convertis sans perte vers les
+    // nouvelles colonnes, puis les anciennes colonnes sont supprimées.
     let mut reparation_columns = std::collections::HashSet::new();
     {
         let mut stmt = conn.prepare("PRAGMA table_info(reparations)")?;
@@ -379,9 +365,96 @@ pub(crate) fn migrate_schema(conn: &Connection) -> Result<(), AppError> {
             reparation_columns.insert(row?);
         }
     }
-    if reparation_columns.contains("validation") {
-        conn.execute_batch("ALTER TABLE reparations DROP COLUMN validation;")?;
+    let legacy_reparations = reparation_columns.contains("numero_reparation")
+        && !reparation_columns.contains("designation_materiel");
+    if legacy_reparations {
+        conn.execute_batch(
+            "PRAGMA foreign_keys = OFF;
+             DROP INDEX IF EXISTS idx_reparations_service;
+             DROP INDEX IF EXISTS idx_reparations_statut;
+             DROP INDEX IF EXISTS idx_reparations_priorite;
+             DROP INDEX IF EXISTS idx_reparations_date_reception;
+             DROP INDEX IF EXISTS idx_reparations_numero_service;
+             DROP TABLE IF EXISTS reparations_new;
+             CREATE TABLE reparations_new (
+                id                      INTEGER PRIMARY KEY AUTOINCREMENT,
+                service_id              INTEGER NOT NULL REFERENCES services(id) ON DELETE RESTRICT,
+                numero_ordre            INTEGER NOT NULL CHECK (numero_ordre > 0),
+                date_perception         TEXT NOT NULL,
+                reference               TEXT NOT NULL DEFAULT '',
+                numero_fiche_arrivee    TEXT NOT NULL DEFAULT '',
+                designation_materiel    TEXT NOT NULL,
+                numero_serie            TEXT NOT NULL DEFAULT '',
+                unite                   TEXT NOT NULL DEFAULT '',
+                panne_signalee          TEXT NOT NULL DEFAULT '',
+                diagnostic_interne      TEXT NOT NULL DEFAULT '',
+                nature_intervention     TEXT CHECK (nature_intervention IS NULL OR nature_intervention IN
+                                            ('REPARATION', 'CHANGEMENT_PIECE')),
+                numero_fiche_diagnostic TEXT NOT NULL DEFAULT '',
+                date_envoi              TEXT,
+                situation_actuelle      TEXT CHECK (situation_actuelle IS NULL OR situation_actuelle IN
+                                            ('REPARE', 'NON_REPARE', 'INSTANCE', 'REFORME')),
+                date_reversement        TEXT,
+                reference_reversement   TEXT NOT NULL DEFAULT '',
+                observation             TEXT NOT NULL DEFAULT '',
+                created_by              INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                created_at              TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+                updated_at              TEXT
+             );
+             INSERT INTO reparations_new (
+                id, service_id, numero_ordre, date_perception, reference,
+                numero_fiche_arrivee, designation_materiel, numero_serie, unite,
+                panne_signalee, diagnostic_interne, nature_intervention,
+                numero_fiche_diagnostic, date_envoi, situation_actuelle,
+                date_reversement, reference_reversement, observation, created_by,
+                created_at, updated_at
+             )
+             SELECT r.id, r.service_id,
+                    (SELECT COUNT(*) FROM reparations r2
+                     WHERE r2.service_id = r.service_id
+                       AND (r2.date_reception < r.date_reception
+                            OR (r2.date_reception = r.date_reception AND r2.id <= r.id))),
+                    CASE WHEN r.date_reception = '' THEN '1970-01-01' ELSE r.date_reception END,
+                    r.numero_reparation,
+                    COALESCE(r.provenance, ''),
+                    TRIM(COALESCE(r.nom_materiel, '') || ' ' || COALESCE(r.marque, '') || ' ' || COALESCE(r.modele, '')),
+                    COALESCE(r.numero_serie, ''),
+                    COALESCE(r.unite, ''),
+                    COALESCE(r.panne_declaree, ''),
+                    COALESCE(r.diagnostic_technicien, ''),
+                    NULL,
+                    '',
+                    NULL,
+                    CASE r.statut_reparation
+                        WHEN 'REPARE' THEN 'REPARE'
+                        WHEN 'IRREPARABLE' THEN 'NON_REPARE'
+                        WHEN 'EXPEDIE_RETOURNE' THEN 'REPARE'
+                        ELSE 'INSTANCE'
+                    END,
+                    COALESCE(r.date_sortie, r.date_fin_reparation),
+                    COALESCE(r.bon_sortie, ''),
+                    TRIM(COALESCE(r.travaux_effectues, '') || ' ' || COALESCE(r.pieces_remplacees, '')),
+                    r.created_by, r.created_at, r.updated_at
+             FROM reparations r;
+             DROP TABLE reparations;
+             ALTER TABLE reparations_new RENAME TO reparations;
+             CREATE INDEX IF NOT EXISTS idx_reparations_situation
+                ON reparations(situation_actuelle);
+             CREATE INDEX IF NOT EXISTS idx_reparations_date_perception
+                ON reparations(date_perception DESC);
+             CREATE UNIQUE INDEX IF NOT EXISTS idx_reparations_service_ordre
+                ON reparations(service_id, numero_ordre);
+             PRAGMA foreign_keys = ON;",
+        )?;
     }
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_reparations_situation
+            ON reparations(situation_actuelle);
+         CREATE INDEX IF NOT EXISTS idx_reparations_date_perception
+            ON reparations(date_perception DESC);
+         CREATE UNIQUE INDEX IF NOT EXISTS idx_reparations_service_ordre
+            ON reparations(service_id, numero_ordre);",
+    )?;
 
     // Planification des sauvegardes : table créée aussi après restauration
     // d'une sauvegarde produite par une version antérieure.
@@ -401,7 +474,7 @@ pub(crate) fn migrate_schema(conn: &Connection) -> Result<(), AppError> {
         );
         INSERT OR IGNORE INTO backup_schedule (id, enabled, frequency)
         VALUES (1, 0, 'WEEKLY');
-        PRAGMA user_version = 7;",
+        PRAGMA user_version = 8;",
     )?;
     Ok(())
 }

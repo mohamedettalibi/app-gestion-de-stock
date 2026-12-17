@@ -1,21 +1,24 @@
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import {
   CalendarDays,
   ClipboardList,
+  FileText,
   Hash,
-  PackageSearch,
   Save,
   Wrench,
 } from "lucide-react";
 import { api, ApiError } from "../lib/api";
 import { todayIso } from "../lib/format";
-import { REPARATION_PRIORITES, REPARATION_PRIORITE_LABELS } from "../types";
-import type {
-  Equipement,
-  Reparation,
-  ReparationPayload,
-  ReparationPriorite,
-  Service,
+import {
+  REPARATION_NATURES,
+  REPARATION_NATURE_LABELS,
+  REPARATION_SITUATIONS,
+  REPARATION_SITUATION_LABELS,
+  type Reparation,
+  type ReparationNature,
+  type ReparationPayload,
+  type ReparationSituation,
+  type Service,
 } from "../types";
 import { Button, Input, Modal, Select, Textarea } from "./ui";
 import { useToast } from "./ToastProvider";
@@ -32,65 +35,65 @@ interface ReparationFormModalProps {
 
 interface FormState {
   serviceId: string;
-  equipementId: string;
-  numeroReparation: string;
-  provenance: string;
-  dateReception: string;
-  panneDeclaree: string;
-  nomMateriel: string;
-  marque: string;
-  modele: string;
+  numeroOrdre: string;
+  datePerception: string;
+  reference: string;
+  numeroFicheArrivee: string;
+  designationMateriel: string;
   numeroSerie: string;
-  quantite: string;
   unite: string;
-  technicienResponsable: string;
-  priorite: ReparationPriorite;
-  diagnosticTechnicien: string;
-  travauxEffectues: string;
-  piecesRemplacees: string;
+  panneSignalee: string;
+  diagnosticInterne: string;
+  natureIntervention: "" | ReparationNature;
+  numeroFicheDiagnostic: string;
+  dateEnvoi: string;
+  situationActuelle: "" | ReparationSituation;
+  dateReversement: string;
+  referenceReversement: string;
+  observation: string;
 }
 
 function emptyState(serviceId?: number | null): FormState {
   return {
     serviceId: serviceId ? String(serviceId) : "",
-    equipementId: "",
-    numeroReparation: "",
-    provenance: "",
-    dateReception: todayIso(),
-    panneDeclaree: "",
-    nomMateriel: "",
-    marque: "",
-    modele: "",
+    numeroOrdre: "",
+    datePerception: todayIso(),
+    reference: "",
+    numeroFicheArrivee: "",
+    designationMateriel: "",
     numeroSerie: "",
-    quantite: "1",
-    unite: "Unité",
-    technicienResponsable: "",
-    priorite: "NORMALE",
-    diagnosticTechnicien: "",
-    travauxEffectues: "",
-    piecesRemplacees: "",
+    unite: "",
+    panneSignalee: "",
+    diagnosticInterne: "",
+    natureIntervention: "",
+    numeroFicheDiagnostic: "",
+    dateEnvoi: "",
+    situationActuelle: "",
+    dateReversement: "",
+    referenceReversement: "",
+    observation: "",
   };
 }
 
 function fromReparation(reparation: Reparation): FormState {
   return {
     serviceId: String(reparation.serviceId),
-    equipementId: reparation.equipementId ? String(reparation.equipementId) : "",
-    numeroReparation: reparation.numeroReparation,
-    provenance: reparation.provenance,
-    dateReception: reparation.dateReception,
-    panneDeclaree: reparation.panneDeclaree,
-    nomMateriel: reparation.nomMateriel,
-    marque: reparation.marque,
-    modele: reparation.modele,
+    numeroOrdre: String(reparation.numeroOrdre),
+    datePerception: reparation.datePerception,
+    reference: reparation.reference,
+    numeroFicheArrivee: reparation.numeroFicheArrivee,
+    designationMateriel: reparation.designationMateriel,
     numeroSerie: reparation.numeroSerie,
-    quantite: String(reparation.quantite),
     unite: reparation.unite,
-    technicienResponsable: reparation.technicienResponsable,
-    priorite: reparation.priorite,
-    diagnosticTechnicien: reparation.diagnosticTechnicien ?? "",
-    travauxEffectues: reparation.travauxEffectues ?? "",
-    piecesRemplacees: reparation.piecesRemplacees ?? "",
+    panneSignalee: reparation.panneSignalee,
+    diagnosticInterne: reparation.diagnosticInterne,
+    natureIntervention: reparation.natureIntervention ?? "",
+    numeroFicheDiagnostic: reparation.numeroFicheDiagnostic,
+    dateEnvoi: reparation.dateEnvoi ?? "",
+    situationActuelle: reparation.situationActuelle ?? "",
+    dateReversement: reparation.dateReversement ?? "",
+    referenceReversement: reparation.referenceReversement,
+    observation: reparation.observation,
   };
 }
 
@@ -125,10 +128,8 @@ export function ReparationFormModal({
 }: ReparationFormModalProps) {
   const toast = useToast();
   const [form, setForm] = useState<FormState>(emptyState(defaultServiceId));
-  const [equipements, setEquipements] = useState<Equipement[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
   const isEdit = Boolean(reparation);
 
   useEffect(() => {
@@ -141,69 +142,55 @@ export function ReparationFormModal({
     );
   }, [open, reparation, defaultServiceId, services]);
 
-  const serviceId = Number(form.serviceId) || 0;
-
-  useEffect(() => {
-    if (!open || !serviceId) {
-      setEquipements([]);
-      return;
-    }
-    let active = true;
-    api
-      .listEquipements({ serviceId })
-      .then((data) => {
-        if (active) setEquipements(data);
-      })
-      .catch(() => {
-        if (active) setEquipements([]);
-      });
-    return () => {
-      active = false;
-    };
-  }, [open, serviceId]);
-
   const update = <K extends keyof FormState>(key: K, value: FormState[K]) => {
     setForm((current) => ({ ...current, [key]: value }));
   };
 
-  const selectedService = useMemo(
-    () => services.find((service) => service.id === serviceId) ?? null,
-    [services, serviceId],
-  );
-
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     setError(null);
-
+    const serviceId = Number(form.serviceId) || 0;
     if (!serviceId) {
       setError("Sélectionnez un atelier.");
       return;
     }
-    const quantite = Number(form.quantite);
-    if (!Number.isInteger(quantite) || quantite < 1) {
-      setError("La quantité doit être un entier supérieur ou égal à 1.");
+    if (!form.datePerception) {
+      setError("La date de perception est obligatoire.");
       return;
+    }
+    if (!form.designationMateriel.trim()) {
+      setError("La désignation du matériel est obligatoire.");
+      return;
+    }
+    let numeroOrdre: number | null = null;
+    if (form.numeroOrdre.trim()) {
+      const parsed = Number(form.numeroOrdre);
+      if (!Number.isInteger(parsed) || parsed < 1) {
+        setError("Le n° d'ordre doit être un entier supérieur ou égal à 1.");
+        return;
+      }
+      numeroOrdre = parsed;
     }
 
     const payload: ReparationPayload = {
       id: reparation?.id ?? null,
       serviceId,
-      equipementId: form.equipementId ? Number(form.equipementId) : null,
-      numeroReparation: form.numeroReparation.trim() || null,
-      provenance: form.provenance.trim(),
-      dateReception: form.dateReception,
-      panneDeclaree: form.panneDeclaree.trim(),
-      nomMateriel: form.nomMateriel.trim(),
-      marque: form.marque.trim(),
-      modele: form.modele.trim(),
+      numeroOrdre,
+      datePerception: form.datePerception,
+      reference: form.reference.trim(),
+      numeroFicheArrivee: form.numeroFicheArrivee.trim(),
+      designationMateriel: form.designationMateriel.trim(),
       numeroSerie: form.numeroSerie.trim(),
-      quantite,
       unite: form.unite.trim(),
-      technicienResponsable: form.technicienResponsable.trim(),
-      priorite: form.priorite,
-      diagnosticTechnicien: form.diagnosticTechnicien.trim() || null,
-      travauxEffectues: form.travauxEffectues.trim() || null,
-      piecesRemplacees: form.piecesRemplacees.trim() || null,
+      panneSignalee: form.panneSignalee.trim(),
+      diagnosticInterne: form.diagnosticInterne.trim(),
+      natureIntervention: form.natureIntervention || null,
+      numeroFicheDiagnostic: form.numeroFicheDiagnostic.trim(),
+      dateEnvoi: form.dateEnvoi || null,
+      situationActuelle: form.situationActuelle || null,
+      dateReversement: form.dateReversement || null,
+      referenceReversement: form.referenceReversement.trim(),
+      observation: form.observation.trim(),
     };
 
     setSaving(true);
@@ -213,8 +200,8 @@ export function ReparationFormModal({
         : await api.createReparation(payload);
       toast.success(
         isEdit
-          ? `Le dossier « ${saved.numeroReparation} » a été mis à jour.`
-          : `Le dossier « ${saved.numeroReparation} » a été réceptionné.`,
+          ? `Le dossier n° ordre ${saved.numeroOrdre} a été mis à jour.`
+          : `Le dossier n° ordre ${saved.numeroOrdre} a été enregistré.`,
       );
       onSaved(saved);
       onClose();
@@ -231,11 +218,11 @@ export function ReparationFormModal({
       onClose={onClose}
       size="3xl"
       icon={<ClipboardList size={19} />}
-      title={isEdit ? "Modifier le dossier de réparation" : "Réception d'un matériel"}
+      title={isEdit ? "Modifier la réparation" : "Nouvelle réparation"}
       subtitle={
         isEdit
-          ? reparation?.numeroReparation
-          : "Créez un dossier de réparation : le numéro est généré automatiquement s'il est laissé vide."
+          ? `Dossier n° ordre ${reparation?.numeroOrdre} · ${reparation?.designationMateriel}`
+          : "Saisie alignée sur le modèle officiel de suivi des réparations."
       }
       footer={
         <>
@@ -260,16 +247,13 @@ export function ReparationFormModal({
           </div>
         ) : null}
 
-        <Section icon={PackageSearch} title="Identification & provenance">
+        <Section icon={FileText} title="Identification & réception">
           <Select
             label="Atelier"
             required
             value={form.serviceId}
             disabled={!canChooseService || isEdit}
-            onChange={(event) => {
-              update("serviceId", event.target.value);
-              update("equipementId", "");
-            }}
+            onChange={(event) => update("serviceId", event.target.value)}
           >
             <option value="">Sélectionner un atelier</option>
             {services.map((service) => (
@@ -279,155 +263,146 @@ export function ReparationFormModal({
             ))}
           </Select>
           <Input
-            label="N° de réparation"
-            placeholder="Auto-généré si vide"
-            value={form.numeroReparation}
-            maxLength={100}
-            onChange={(event) => update("numeroReparation", event.target.value)}
+            label="N°ORDRE"
+            type="number"
+            min={1}
+            value={form.numeroOrdre}
+            placeholder="Auto si vide"
+            onChange={(event) => update("numeroOrdre", event.target.value)}
             leadingIcon={<Hash size={15} />}
-            hint="Unicité contrôlée par atelier."
+            hint="Unique par atelier · auto-généré s'il est laissé vide."
           />
           <Input
-            label="Provenance / service émetteur"
-            required
-            value={form.provenance}
-            maxLength={200}
-            onChange={(event) => update("provenance", event.target.value)}
-            placeholder="Ex. Service opérations"
-          />
-          <Input
-            label="Date de réception"
+            label="DATE PERCEPTION"
             type="date"
             required
-            value={form.dateReception}
-            onChange={(event) => update("dateReception", event.target.value)}
+            value={form.datePerception}
+            onChange={(event) => update("datePerception", event.target.value)}
             leadingIcon={<CalendarDays size={15} />}
           />
-          <Select
-            label="Équipement du stock à lier (facultatif)"
-            value={form.equipementId}
-            onChange={(event) => update("equipementId", event.target.value)}
-          >
-            <option value="">Aucun lien</option>
-            {equipements.map((equipement) => (
-              <option key={equipement.id} value={equipement.id}>
-                {equipement.nomMateriel} · {equipement.numeroReparation}
-              </option>
-            ))}
-          </Select>
           <Input
-            label="Technicien responsable"
-            required
-            value={form.technicienResponsable}
+            label="REFERENCE"
+            value={form.reference}
             maxLength={150}
-            onChange={(event) => update("technicienResponsable", event.target.value)}
+            onChange={(event) => update("reference", event.target.value)}
+          />
+          <Input
+            label="N° FICHE ARRIVEE"
+            value={form.numeroFicheArrivee}
+            maxLength={150}
+            onChange={(event) => update("numeroFicheArrivee", event.target.value)}
           />
         </Section>
 
         <Section icon={Wrench} title="Matériel & panne">
+          <div className="sm:col-span-2">
+            <Input
+              label="DESIGNATION MAT"
+              required
+              value={form.designationMateriel}
+              maxLength={250}
+              onChange={(event) => update("designationMateriel", event.target.value)}
+              placeholder="Ex. RADAR"
+            />
+          </div>
           <Input
-            label="Nom du matériel"
-            required
-            value={form.nomMateriel}
-            maxLength={200}
-            onChange={(event) => update("nomMateriel", event.target.value)}
-          />
-          <Input
-            label="N° de série"
+            label="N°SERIE"
             value={form.numeroSerie}
             maxLength={150}
             onChange={(event) => update("numeroSerie", event.target.value)}
           />
-          <Input
-            label="Marque"
-            value={form.marque}
-            maxLength={100}
-            onChange={(event) => update("marque", event.target.value)}
-          />
-          <Input
-            label="Modèle"
-            value={form.modele}
-            maxLength={100}
-            onChange={(event) => update("modele", event.target.value)}
-          />
           <div className="grid grid-cols-2 gap-3">
             <Input
-              label="Quantité"
-              type="number"
-              min={1}
-              max={1_000_000}
-              required
-              value={form.quantite}
-              onChange={(event) => update("quantite", event.target.value)}
-            />
-            <Input
-              label="Unité"
-              required
-              placeholder="Ex. Unité, lot, kg, m…"
+              label="UNTE"
               value={form.unite}
               maxLength={50}
               onChange={(event) => update("unite", event.target.value)}
-              hint="Saisissez librement l'unité de mesure."
+              placeholder="Ex. 4°BSF"
+            />
+            <Input
+              label="PANNE SIGNALER"
+              value={form.panneSignalee}
+              maxLength={4000}
+              onChange={(event) => update("panneSignalee", event.target.value)}
             />
           </div>
+          <div className="sm:col-span-2">
+            <Textarea
+              label="DIAGNOSTIC INTERNE"
+              rows={2}
+              maxLength={4000}
+              value={form.diagnosticInterne}
+              onChange={(event) => update("diagnosticInterne", event.target.value)}
+            />
+          </div>
+        </Section>
+
+        <Section icon={ClipboardList} title="Intervention & fiche diagnostic">
           <Select
-            label="Priorité"
-            value={form.priorite}
+            label="NATURE D'INTERVENTION"
+            value={form.natureIntervention}
             onChange={(event) =>
-              update("priorite", event.target.value as ReparationPriorite)
+              update("natureIntervention", event.target.value as FormState["natureIntervention"])
             }
           >
-            {REPARATION_PRIORITES.map((priorite) => (
-              <option key={priorite} value={priorite}>
-                {REPARATION_PRIORITE_LABELS[priorite]}
+            <option value="">Non définie</option>
+            {REPARATION_NATURES.map((nature) => (
+              <option key={nature} value={nature}>
+                {REPARATION_NATURE_LABELS[nature]}
               </option>
             ))}
           </Select>
-          <div className="sm:col-span-2">
-            <Textarea
-              label="Panne déclarée"
-              required
-              rows={3}
-              maxLength={2000}
-              value={form.panneDeclaree}
-              onChange={(event) => update("panneDeclaree", event.target.value)}
-              placeholder="Symptômes constatés à la réception…"
-            />
-          </div>
+          <Input
+            label="N° FICHE DIAGNOSTIC"
+            value={form.numeroFicheDiagnostic}
+            maxLength={150}
+            onChange={(event) => update("numeroFicheDiagnostic", event.target.value)}
+          />
+          <Input
+            label="DATE D'ENVOI"
+            type="date"
+            value={form.dateEnvoi}
+            onChange={(event) => update("dateEnvoi", event.target.value)}
+          />
         </Section>
 
-        <Section icon={ClipboardList} title="Diagnostic & travaux (facultatif à la réception)">
+        <Section icon={CalendarDays} title="Situation actuelle & reversement">
+          <Select
+            label="SITUATION ACTUELLE"
+            value={form.situationActuelle}
+            onChange={(event) =>
+              update("situationActuelle", event.target.value as FormState["situationActuelle"])
+            }
+          >
+            <option value="">En cours</option>
+            {REPARATION_SITUATIONS.map((situation) => (
+              <option key={situation} value={situation}>
+                {REPARATION_SITUATION_LABELS[situation]}
+              </option>
+            ))}
+          </Select>
+          <Input
+            label="DATE REVERSMENT"
+            type="date"
+            value={form.dateReversement}
+            onChange={(event) => update("dateReversement", event.target.value)}
+          />
+          <Input
+            label="REFERENCE (reversement)"
+            value={form.referenceReversement}
+            maxLength={200}
+            onChange={(event) => update("referenceReversement", event.target.value)}
+          />
           <div className="sm:col-span-2">
             <Textarea
-              label="Diagnostic technicien"
+              label="OBSERVATION"
               rows={2}
               maxLength={4000}
-              value={form.diagnosticTechnicien}
-              onChange={(event) => update("diagnosticTechnicien", event.target.value)}
+              value={form.observation}
+              onChange={(event) => update("observation", event.target.value)}
             />
           </div>
-          <Textarea
-            label="Travaux effectués"
-            rows={2}
-            maxLength={4000}
-            value={form.travauxEffectues}
-            onChange={(event) => update("travauxEffectues", event.target.value)}
-          />
-          <Textarea
-            label="Pièces remplacées"
-            rows={2}
-            maxLength={4000}
-            value={form.piecesRemplacees}
-            onChange={(event) => update("piecesRemplacees", event.target.value)}
-          />
         </Section>
-
-        {selectedService ? (
-          <p className="text-[11px] text-ink-400">
-            Le dossier sera rattaché à <strong className="text-ink-600">{selectedService.nom}</strong>.
-            Les utilisateurs ne voient que les dossiers de leur atelier.
-          </p>
-        ) : null}
       </form>
     </Modal>
   );

@@ -178,7 +178,9 @@ export function UserFormModal({
             onChange={(event) => handleRoleChange(event.target.value as Role)}
           >
             <option value="USER">Utilisateur</option>
-            <option value="MANAGER">Manager</option>
+            {target?.role === "MANAGER" ? (
+              <option value="MANAGER">Manager (compte existant)</option>
+            ) : null}
             <option value="DASHBOARD">Vue tableau de bord</option>
             <option value="ADMIN">Administrateur</option>
           </Select>

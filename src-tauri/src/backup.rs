@@ -759,7 +759,7 @@ mod tests {
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 7);
+        assert_eq!(version, 8);
         let schedule = get_schedule(&conn).expect("planification par défaut après migration");
         assert!(!schedule.enabled);
         assert_eq!(schedule.frequency, BackupFrequency::Weekly);

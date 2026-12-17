@@ -193,88 +193,53 @@ export interface DashboardStats {
 /*                                Réparations                                 */
 /* -------------------------------------------------------------------------- */
 
-export type ReparationStatut =
-  | "EN_ATTENTE_DIAGNOSTIC"
-  | "EN_COURS_REPARATION"
-  | "EN_ATTENTE_PIECES"
-  | "REPARE"
-  | "IRREPARABLE"
-  | "EXPEDIE_RETOURNE";
+export type ReparationNature = "REPARATION" | "CHANGEMENT_PIECE";
+export type ReparationSituation = "REPARE" | "NON_REPARE" | "INSTANCE" | "REFORME";
 
-export type ReparationPriorite = "NORMALE" | "URGENTE" | "CRITIQUE";
+export const REPARATION_NATURES: ReparationNature[] = [
+  "REPARATION",
+  "CHANGEMENT_PIECE",
+];
 
-export const REPARATION_STATUTS: ReparationStatut[] = [
-  "EN_ATTENTE_DIAGNOSTIC",
-  "EN_COURS_REPARATION",
-  "EN_ATTENTE_PIECES",
+export const REPARATION_NATURE_LABELS: Record<ReparationNature, string> = {
+  REPARATION: "Réparation",
+  CHANGEMENT_PIECE: "Changement de pièce",
+};
+
+export const REPARATION_SITUATIONS: ReparationSituation[] = [
   "REPARE",
-  "IRREPARABLE",
-  "EXPEDIE_RETOURNE",
+  "NON_REPARE",
+  "INSTANCE",
+  "REFORME",
 ];
 
-export const REPARATION_STATUT_LABELS: Record<ReparationStatut, string> = {
-  EN_ATTENTE_DIAGNOSTIC: "En attente de diagnostic",
-  EN_COURS_REPARATION: "En cours de réparation",
-  EN_ATTENTE_PIECES: "En attente de pièces",
-  REPARE: "Réparé",
-  IRREPARABLE: "Irréparable",
-  EXPEDIE_RETOURNE: "Expédié / retourné",
-};
-
-export const REPARATION_PRIORITES: ReparationPriorite[] = [
-  "NORMALE",
-  "URGENTE",
-  "CRITIQUE",
-];
-
-export const REPARATION_PRIORITE_LABELS: Record<ReparationPriorite, string> = {
-  NORMALE: "Normale",
-  URGENTE: "Urgente",
-  CRITIQUE: "Critique",
-};
-
-/** Transitions proposées dans l'interface (le backend reste l'autorité). */
-export const REPARATION_TRANSITIONS: Record<ReparationStatut, ReparationStatut[]> = {
-  EN_ATTENTE_DIAGNOSTIC: [
-    "EN_COURS_REPARATION",
-    "EN_ATTENTE_PIECES",
-    "REPARE",
-    "IRREPARABLE",
-  ],
-  EN_COURS_REPARATION: ["EN_ATTENTE_PIECES", "REPARE", "IRREPARABLE"],
-  EN_ATTENTE_PIECES: ["EN_COURS_REPARATION", "REPARE", "IRREPARABLE"],
-  REPARE: [],
-  IRREPARABLE: [],
-  EXPEDIE_RETOURNE: [],
+export const REPARATION_SITUATION_LABELS: Record<ReparationSituation, string> = {
+  REPARE: "Réparer",
+  NON_REPARE: "Non réparer",
+  INSTANCE: "Instance",
+  REFORME: "Réformé",
 };
 
 export interface Reparation {
   id: number;
   serviceId: number;
   serviceNom: string;
-  equipementId: number | null;
-  equipementNumero: string | null;
-  equipementNom: string | null;
-  numeroReparation: string;
-  provenance: string;
-  dateReception: string;
-  panneDeclaree: string;
-  nomMateriel: string;
-  marque: string;
-  modele: string;
+  numeroOrdre: number;
+  datePerception: string;
+  reference: string;
+  numeroFicheArrivee: string;
+  designationMateriel: string;
   numeroSerie: string;
-  quantite: number;
   unite: string;
-  statutReparation: ReparationStatut;
-  diagnosticTechnicien: string | null;
-  travauxEffectues: string | null;
-  piecesRemplacees: string | null;
-  technicienResponsable: string;
-  priorite: ReparationPriorite;
-  dateFinReparation: string | null;
-  dateSortie: string | null;
-  destinataireRetour: string | null;
-  bonSortie: string | null;
+  panneSignalee: string;
+  diagnosticInterne: string;
+  natureIntervention: ReparationNature | null;
+  numeroFicheDiagnostic: string;
+  dateEnvoi: string | null;
+  situationActuelle: ReparationSituation | null;
+  dateReversement: string | null;
+  referenceReversement: string;
+  observation: string;
   createdBy: number | null;
   createdByNom: string | null;
   createdAt: string;
@@ -283,8 +248,8 @@ export interface Reparation {
 
 export interface ReparationFilters {
   search?: string;
-  statut?: string;
-  priorite?: string;
+  situation?: string;
+  nature?: string;
   serviceId?: number | null;
   dateFrom?: string;
   dateTo?: string;
@@ -292,47 +257,78 @@ export interface ReparationFilters {
 
 export interface ReparationPreset {
   serviceId?: number | null;
-  statut?: string;
-  priorite?: string;
+  situation?: string;
+  nature?: string;
   search?: string;
 }
 
 export interface ReparationPayload {
   id?: number | null;
   serviceId: number;
-  equipementId?: number | null;
-  numeroReparation?: string | null;
-  provenance: string;
-  dateReception: string;
-  panneDeclaree: string;
-  nomMateriel: string;
-  marque: string;
-  modele: string;
+  numeroOrdre?: number | null;
+  datePerception: string;
+  reference: string;
+  numeroFicheArrivee: string;
+  designationMateriel: string;
   numeroSerie: string;
-  quantite: number;
   unite: string;
-  technicienResponsable: string;
-  priorite: ReparationPriorite;
-  diagnosticTechnicien?: string | null;
-  travauxEffectues?: string | null;
-  piecesRemplacees?: string | null;
+  panneSignalee: string;
+  diagnosticInterne: string;
+  natureIntervention?: ReparationNature | null;
+  numeroFicheDiagnostic: string;
+  dateEnvoi?: string | null;
+  situationActuelle?: ReparationSituation | null;
+  dateReversement?: string | null;
+  referenceReversement: string;
+  observation: string;
 }
 
-export interface ReparationStatutPayload {
-  id: number;
-  statut: ReparationStatut;
-  diagnosticTechnicien?: string | null;
-  travauxEffectues?: string | null;
-  piecesRemplacees?: string | null;
-  dateFinReparation?: string | null;
+export interface ReparationImportIssue {
+  row: number;
+  message: string;
 }
 
-export interface ReparationExpeditionPayload {
-  id: number;
-  dateSortie: string;
-  destinataireRetour?: string | null;
-  bonSortie: string;
-  dateFinReparation?: string | null;
+export interface ReparationImportPreviewRow {
+  numeroOrdre: number | null;
+  datePerception: string;
+  reference: string;
+  numeroFicheArrivee: string;
+  designationMateriel: string;
+  numeroSerie: string;
+  unite: string;
+  panneSignalee: string;
+  diagnosticInterne: string;
+  natureIntervention: ReparationNature | null;
+  numeroFicheDiagnostic: string;
+  dateEnvoi: string | null;
+  situationActuelle: ReparationSituation | null;
+  dateReversement: string | null;
+  referenceReversement: string;
+  observation: string;
+}
+
+export interface ReparationImportPreview {
+  fileName: string;
+  serviceId: number;
+  serviceNom: string;
+  columnsDetected: string[];
+  totalRows: number;
+  validRows: number;
+  duplicateRows: number;
+  errorRows: number;
+  errors: ReparationImportIssue[];
+  duplicates: ReparationImportIssue[];
+  rows: ReparationImportPreviewRow[];
+}
+
+export interface ReparationImportReport {
+  serviceId: number;
+  totalRows: number;
+  imported: number;
+  skippedDuplicates: number;
+  skippedErrors: number;
+  errors: ReparationImportIssue[];
+  duplicates: ReparationImportIssue[];
 }
 
 export interface ReparationEvent {
@@ -361,31 +357,23 @@ export interface ReparationServiceStats {
   serviceId: number;
   nom: string;
   total: number;
-  enAttenteDiagnostic: number;
-  enCoursReparation: number;
-  enAttentePieces: number;
   repare: number;
-  irreparable: number;
-  expedie: number;
-  urgentes: number;
-  pretesExpedition: number;
+  nonRepare: number;
+  instance: number;
+  reforme: number;
+  enCours: number;
   tauxReparation: number;
-  delaiMoyenJours: number;
 }
 
 export interface ReparationStats {
   total: number;
-  enAttenteDiagnostic: number;
-  enCoursReparation: number;
-  enAttentePieces: number;
   repare: number;
-  irreparable: number;
-  expedie: number;
-  urgentes: number;
-  pretesExpedition: number;
+  nonRepare: number;
+  instance: number;
+  reforme: number;
+  enCours: number;
   tauxReparation: number;
-  delaiMoyenJours: number;
-  parStatut: ReparationStatutRepartition[];
+  parSituation: ReparationStatutRepartition[];
   services: ReparationServiceStats[];
 }
 

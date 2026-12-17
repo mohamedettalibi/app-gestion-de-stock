@@ -78,19 +78,15 @@ function AuthenticatedApp() {
     if (!canRepair || urgentCheckedFor.current === user.id) return;
     urgentCheckedFor.current = user.id;
 
-    Promise.all([
-      api.listReparations({ priorite: "URGENTE" }),
-      api.listReparations({ priorite: "CRITIQUE" }),
-    ])
-      .then(([urgentes, critiques]) => {
-        const pending = [...critiques, ...urgentes]
-          .filter((item) => item.statutReparation !== "EXPEDIE_RETOURNE")
-          .sort((a, b) => {
-            if (a.priorite !== b.priorite) {
-              return a.priorite === "CRITIQUE" ? -1 : 1;
-            }
-            return b.dateReception.localeCompare(a.dateReception);
-          });
+    api
+      .listReparations({})
+      .then((all) => {
+        const pending = all
+          .filter(
+            (item) =>
+              item.situationActuelle === "INSTANCE" || item.situationActuelle === null,
+          )
+          .sort((a, b) => b.datePerception.localeCompare(a.datePerception));
         if (pending.length > 0) {
           setUrgentRepairs(pending);
           setUrgentOpen(true);

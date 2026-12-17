@@ -1,43 +1,31 @@
 import type { BadgeTone } from "../components/ui";
 import {
-  REPARATION_PRIORITE_LABELS,
-  REPARATION_STATUT_LABELS,
-  type ReparationPriorite,
-  type ReparationStatut,
+  REPARATION_NATURE_LABELS,
+  REPARATION_SITUATION_LABELS,
+  type ReparationNature,
+  type ReparationSituation,
 } from "../types";
 
-export const REPARATION_STATUT_TONES: Record<ReparationStatut, BadgeTone> = {
-  EN_ATTENTE_DIAGNOSTIC: "sky",
-  EN_COURS_REPARATION: "amber",
-  EN_ATTENTE_PIECES: "violet",
+export const REPARATION_SITUATION_TONES: Record<ReparationSituation, BadgeTone> = {
   REPARE: "emerald",
-  IRREPARABLE: "rose",
-  EXPEDIE_RETOURNE: "zinc",
+  NON_REPARE: "rose",
+  INSTANCE: "amber",
+  REFORME: "zinc",
 };
 
-export const REPARATION_STATUT_HEX: Record<ReparationStatut, string> = {
-  EN_ATTENTE_DIAGNOSTIC: "#0ea5e9",
-  EN_COURS_REPARATION: "#f59e0b",
-  EN_ATTENTE_PIECES: "#8b5cf6",
-  REPARE: "#10b981",
-  IRREPARABLE: "#f43f5e",
-  EXPEDIE_RETOURNE: "#94a3b8",
+export const REPARATION_NATURE_TONES: Record<ReparationNature, BadgeTone> = {
+  REPARATION: "sky",
+  CHANGEMENT_PIECE: "violet",
 };
 
-export const REPARATION_PRIORITE_TONES: Record<ReparationPriorite, BadgeTone> = {
-  NORMALE: "slate",
-  URGENTE: "amber",
-  CRITIQUE: "rose",
-};
-
-export function statutLabel(statut: string): string {
+export function situationLabel(value?: string | null): string {
+  if (!value) return "En cours";
   return (
-    REPARATION_STATUT_LABELS[statut as ReparationStatut] ?? "Statut inconnu"
+    REPARATION_SITUATION_LABELS[value as ReparationSituation] ?? value
   );
 }
 
-export function prioriteLabel(priorite: string): string {
-  return (
-    REPARATION_PRIORITE_LABELS[priorite as ReparationPriorite] ?? priorite
-  );
+export function natureLabel(value?: string | null): string {
+  if (!value) return "—";
+  return REPARATION_NATURE_LABELS[value as ReparationNature] ?? value;
 }

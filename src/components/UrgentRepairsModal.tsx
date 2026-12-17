@@ -1,10 +1,7 @@
 import { AlertTriangle, BellRing, ChevronRight } from "lucide-react";
 import type { Reparation } from "../types";
-import {
-  REPARATION_PRIORITE_LABELS,
-  REPARATION_STATUT_LABELS,
-} from "../types";
 import { formatDate, formatNumber } from "../lib/format";
+import { situationLabel } from "../lib/reparation";
 import { Badge, Button, Modal } from "./ui";
 
 const MAX_ROWS = 6;
@@ -20,16 +17,16 @@ export function UrgentRepairsModal({
   repairs: Reparation[];
   onViewAll: () => void;
 }) {
-  const critiques = repairs.filter((item) => item.priorite === "CRITIQUE").length;
-  const urgentes = repairs.length - critiques;
+  const enInstance = repairs.filter((item) => item.situationActuelle === "INSTANCE").length;
+  const enCours = repairs.length - enInstance;
   const visible = repairs.slice(0, MAX_ROWS);
 
   return (
     <Modal
       open={open}
       onClose={onClose}
-      title="Rappel : réparations urgentes et critiques"
-      subtitle="Dossiers à traiter en priorité dans votre périmètre"
+      title="Rappel : réparations à suivre"
+      subtitle="Dossiers en instance ou sans situation dans votre périmètre"
       icon={<BellRing size={19} />}
       size="2xl"
       footer={
@@ -55,14 +52,14 @@ export function UrgentRepairsModal({
             <AlertTriangle size={12} className="text-brand-500" />
             {formatNumber(repairs.length)} dossier(s) à suivre
           </span>
-          {critiques > 0 ? (
-            <Badge tone="rose" dot={false}>
-              {formatNumber(critiques)} critique(s)
+          {enInstance > 0 ? (
+            <Badge tone="amber" dot={false}>
+              {formatNumber(enInstance)} en instance
             </Badge>
           ) : null}
-          {urgentes > 0 ? (
-            <Badge tone="amber" dot={false}>
-              {formatNumber(urgentes)} urgente(s)
+          {enCours > 0 ? (
+            <Badge tone="sky" dot={false}>
+              {formatNumber(enCours)} en cours
             </Badge>
           ) : null}
         </div>
@@ -75,26 +72,26 @@ export function UrgentRepairsModal({
             >
               <div className="flex min-w-0 items-start gap-2.5">
                 <Badge
-                  tone={reparation.priorite === "CRITIQUE" ? "rose" : "amber"}
+                  tone={reparation.situationActuelle === "INSTANCE" ? "amber" : "sky"}
                   dot={false}
                 >
-                  {REPARATION_PRIORITE_LABELS[reparation.priorite]}
+                  {situationLabel(reparation.situationActuelle)}
                 </Badge>
                 <div className="min-w-0">
                   <p className="truncate text-xs font-semibold text-ink-800">
-                    {reparation.nomMateriel}{" "}
+                    {reparation.designationMateriel}{" "}
                     <span className="font-mono text-[10px] font-medium text-ink-400">
-                      {reparation.numeroReparation}
+                      N°{reparation.numeroOrdre}
                     </span>
                   </p>
                   <p className="mt-0.5 truncate text-[11px] text-ink-500">
-                    {reparation.serviceNom} · reçu le {formatDate(reparation.dateReception)}
+                    {reparation.serviceNom} · reçu le {formatDate(reparation.datePerception)}
                   </p>
                 </div>
               </div>
-              <Badge tone="slate" dot={false} className="shrink-0">
-                {REPARATION_STATUT_LABELS[reparation.statutReparation]}
-              </Badge>
+              <span className="shrink-0 font-mono text-[10px] text-ink-400">
+                {reparation.numeroFicheArrivee || reparation.reference || "—"}
+              </span>
             </li>
           ))}
         </ul>

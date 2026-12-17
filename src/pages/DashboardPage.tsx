@@ -285,8 +285,7 @@ function ReparationSummary({
   isGlobal: boolean;
   onOpenReparations: (preset?: ReparationPreset) => void;
 }) {
-  const actifs = Math.max(stats.total - stats.expedie, 0);
-
+  const aTraiter = stats.instance + stats.enCours;
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -296,7 +295,7 @@ function ReparationSummary({
             Flux réparations
           </h2>
           <p className="mt-0.5 text-xs text-ink-400">
-            Cycle Réception → Diagnostic → Intervention → Clôture / Expédition
+            Modèle officiel SUIVI REPARATIONS ATELIER · {isGlobal ? "tous les ateliers" : "votre atelier"}
           </p>
         </div>
         <Button
@@ -311,43 +310,43 @@ function ReparationSummary({
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
         <StatCard
-          label="Dossiers actifs"
-          value={formatNumber(actifs)}
-          hint={`${formatNumber(stats.total)} au total`}
+          label="Dossiers suivis"
+          value={formatNumber(stats.total)}
+          hint="Toutes situations confondues"
           icon={ClipboardList}
           tone="brand"
           onClick={() => onOpenReparations()}
         />
         <StatCard
-          label="Urgentes"
-          value={formatNumber(stats.urgentes)}
-          hint="Priorité urgente ou critique"
-          icon={CircleAlert}
-          tone="rose"
-          onClick={() => onOpenReparations()}
+          label="Réparés"
+          value={formatNumber(stats.repare)}
+          hint="Situation : Réparer"
+          icon={CheckCircle2}
+          tone="emerald"
+          onClick={() => onOpenReparations({ situation: "REPARE" })}
         />
         <StatCard
-          label="Prêtes à expédier"
-          value={formatNumber(stats.pretesExpedition)}
-          hint="Réparées, en attente de sortie"
-          icon={PackageCheck}
-          tone="emerald"
-          onClick={() => onOpenReparations({ statut: "REPARE" })}
+          label="Non réparés"
+          value={formatNumber(stats.nonRepare)}
+          hint="Situation : Non réparer"
+          icon={CircleAlert}
+          tone="rose"
+          onClick={() => onOpenReparations({ situation: "NON_REPARE" })}
+        />
+        <StatCard
+          label="Instance / en cours"
+          value={formatNumber(aTraiter)}
+          hint={`${formatNumber(stats.instance)} en instance · ${formatNumber(stats.enCours)} sans situation`}
+          icon={Clock3}
+          tone="amber"
+          onClick={() => onOpenReparations({ situation: "INSTANCE" })}
         />
         <StatCard
           label="Taux de réparation"
           value={`${formatNumber(stats.tauxReparation)} %`}
-          hint="Dossiers réparés ou expédiés"
+          hint={`${formatNumber(stats.reforme)} réformé(s)`}
           icon={CheckCircle2}
           tone="sky"
-          onClick={() => onOpenReparations()}
-        />
-        <StatCard
-          label="Délai moyen"
-          value={`${formatNumber(stats.delaiMoyenJours)} j`}
-          hint="Immobilisation moyenne"
-          icon={Clock3}
-          tone="violet"
           onClick={() => onOpenReparations()}
         />
       </div>
@@ -378,14 +377,14 @@ function ReparationSummary({
                   </div>
                 </div>
                 <div className="flex flex-col items-end gap-1">
-                  {service.urgentes > 0 ? (
-                    <Badge tone="rose" dot={false}>
-                      {service.urgentes} urgente(s)
+                  {service.instance > 0 ? (
+                    <Badge tone="amber" dot={false}>
+                      {formatNumber(service.instance)} en instance
                     </Badge>
                   ) : null}
-                  {service.pretesExpedition > 0 ? (
-                    <Badge tone="emerald" dot={false}>
-                      {service.pretesExpedition} à expédier
+                  {service.enCours > 0 ? (
+                    <Badge tone="sky" dot={false}>
+                      {formatNumber(service.enCours)} en cours
                     </Badge>
                   ) : null}
                 </div>
@@ -396,23 +395,23 @@ function ReparationSummary({
                     {formatNumber(service.tauxReparation)} %
                   </p>
                   <p className="text-[9px] font-semibold uppercase tracking-wide text-ink-400">
-                    Réparation
+                    Réparés
                   </p>
                 </div>
                 <div className="px-2 text-center">
-                  <p className="text-sm font-bold text-amber-600">
-                    {formatNumber(service.enCoursReparation + service.enAttentePieces)}
+                  <p className="text-sm font-bold text-rose-600">
+                    {formatNumber(service.nonRepare)}
                   </p>
                   <p className="text-[9px] font-semibold uppercase tracking-wide text-ink-400">
-                    En cours
+                    Non réparés
                   </p>
                 </div>
                 <div className="px-2 text-center">
-                  <p className="text-sm font-bold text-sky-600">
-                    {formatNumber(service.delaiMoyenJours)} j
+                  <p className="text-sm font-bold text-ink-500">
+                    {formatNumber(service.reforme)}
                   </p>
                   <p className="text-[9px] font-semibold uppercase tracking-wide text-ink-400">
-                    Délai
+                    Réformés
                   </p>
                 </div>
               </div>

@@ -15,10 +15,10 @@ import type {
   InterventionPayload,
   Reparation,
   ReparationDetail,
-  ReparationExpeditionPayload,
   ReparationFilters,
+  ReparationImportPreview,
+  ReparationImportReport,
   ReparationPayload,
-  ReparationStatutPayload,
   Service,
   UpdateBackupSchedulePayload,
   UpdateUserPayload,
@@ -284,22 +284,6 @@ async function callHttp(
         payload,
       );
     }
-    case "change_reparation_statut": {
-      const reparation = payload as unknown as ReparationStatutPayload;
-      return request<Reparation>(
-        "POST",
-        `/api/reparations/${reparation.id}/statut`,
-        payload,
-      );
-    }
-    case "expedier_reparation": {
-      const reparation = payload as unknown as ReparationExpeditionPayload;
-      return request<Reparation>(
-        "POST",
-        `/api/reparations/${reparation.id}/expedition`,
-        payload,
-      );
-    }
     case "delete_reparation":
       return request<void>("DELETE", `/api/reparations/${args.id}`);
     case "export_reparations_csv":
@@ -396,6 +380,48 @@ async function call<T>(
   }
 }
 
+async function postReparationImport<T>(
+  command: "preview_reparations_import" | "import_reparations_file",
+  file: File,
+  serviceId: number | null,
+): Promise<T> {
+  if (isDesktop) {
+    const buffer = await file.arrayBuffer();
+    return call<T>(command, {
+      fileName: file.name,
+      bytes: Array.from(new Uint8Array(buffer)),
+      serviceId,
+    });
+  }
+  const form = new FormData();
+  form.append("file", file);
+  if (serviceId) form.append("serviceId", String(serviceId));
+  const path =
+    command === "preview_reparations_import"
+      ? "/api/reparations/import/preview"
+      : "/api/reparations/import";
+  let response: Response;
+  try {
+    response = await fetch(path, { method: "POST", credentials: "include", body: form });
+  } catch {
+    throw new ApiError(
+      "Impossible de joindre le serveur. Vérifiez votre connexion.",
+      "NETWORK",
+    );
+  }
+  const text = await response.text();
+  let payload: unknown;
+  try {
+    payload = text ? (JSON.parse(text) as unknown) : undefined;
+  } catch {
+    payload = undefined;
+  }
+  if (!response.ok) {
+    throw normalizeError(payload ?? { message: `Erreur serveur (${response.status}).`, code: "INTERNAL" });
+  }
+  return payload as T;
+}
+
 export const api = {
   // Authentification / session
   login: (username: string, password: string) =>
@@ -435,15 +461,23 @@ export const api = {
     call<Reparation>("create_reparation", { payload }),
   updateReparation: (payload: ReparationPayload) =>
     call<Reparation>("update_reparation", { payload }),
-  changeReparationStatut: (payload: ReparationStatutPayload) =>
-    call<Reparation>("change_reparation_statut", { payload }),
-  expedierReparation: (payload: ReparationExpeditionPayload) =>
-    call<Reparation>("expedier_reparation", { payload }),
   deleteReparation: (id: number) => call<void>("delete_reparation", { id }),
   exportReparationsCsv: (filters: ReparationFilters = {}) =>
     call<ExportResult>("export_reparations_csv", { filters }),
   exportReparationsExcel: (filters: ReparationFilters = {}) =>
     call<ExportResult>("export_reparations_excel", { filters }),
+  previewReparationsImport: (file: File, serviceId: number | null) =>
+    postReparationImport<ReparationImportPreview>(
+      "preview_reparations_import",
+      file,
+      serviceId,
+    ),
+  importReparationsFile: (file: File, serviceId: number | null) =>
+    postReparationImport<ReparationImportReport>(
+      "import_reparations_file",
+      file,
+      serviceId,
+    ),
 
   // Statistiques
   getDashboardStats: () => call<DashboardStats>("get_dashboard_stats"),
