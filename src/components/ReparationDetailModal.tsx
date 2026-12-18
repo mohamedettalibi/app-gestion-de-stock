@@ -170,10 +170,10 @@ export function ReparationDetailModal({
           {error}
         </div>
       ) : (
-        <div id="print-fiche" className="rounded-2xl border border-ink-100 bg-white p-6">
+        <div id="print-fiche" className="rounded-2xl border border-ink-100 bg-surface p-6">
           <div className="flex items-start justify-between gap-4 border-b border-ink-100 pb-5">
             <div className="flex items-center gap-3">
-              <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-ink-950 text-white">
+              <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-night text-white">
                 <Wrench size={21} />
               </div>
               <div>
@@ -200,7 +200,7 @@ export function ReparationDetailModal({
             className={`mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border p-4 ${meta.border} ${meta.soft}`}
           >
             <div className="flex items-center gap-3">
-              <div className={`flex h-10 w-10 items-center justify-center rounded-lg bg-white/80 ${meta.text}`}>
+              <div className={`flex h-10 w-10 items-center justify-center rounded-lg bg-white/10 ${meta.text}`}>
                 <ServiceIcon size={20} />
               </div>
               <div>

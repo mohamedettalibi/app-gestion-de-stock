@@ -107,7 +107,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             <button
               type="button"
               onClick={() => remove(toast.id)}
-              className="rounded-lg p-1 opacity-50 transition hover:bg-black/5 hover:opacity-100"
+              className="rounded-lg p-1 opacity-50 transition hover:bg-white/10 hover:opacity-100"
               aria-label="Fermer la notification"
             >
               <X size={15} />

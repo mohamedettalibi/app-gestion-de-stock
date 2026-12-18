@@ -251,7 +251,7 @@ export function BackupTab() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-col gap-3 rounded-2xl border border-ink-100 bg-gradient-to-r from-ink-950 to-ink-900 px-5 py-4 text-white sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-3 rounded-2xl border border-ink-100 bg-gradient-to-r from-night to-surface px-5 py-4 text-white sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-start gap-3">
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/10 text-brand-300">
             <ShieldCheck size={17} />
@@ -475,7 +475,7 @@ export function BackupTab() {
                     <tr key={backup.filename} className="transition hover:bg-ink-50/50">
                       <td className="px-5 py-3">
                         <div className="flex items-center gap-2.5">
-                          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-ink-950 text-white">
+                          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-night text-white">
                             <Database size={15} />
                           </span>
                           <div className="min-w-0">

@@ -105,14 +105,14 @@ export function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen bg-white lg:grid lg:grid-cols-[1.12fr_0.88fr]">
+    <div className="min-h-screen bg-surface-2 lg:grid lg:grid-cols-[1.12fr_0.88fr]">
       {/* Panneau de présentation */}
-      <aside className="relative hidden min-h-screen flex-col justify-between overflow-hidden bg-ink-950 p-12 lg:flex xl:p-16">
+      <aside className="relative hidden min-h-screen flex-col justify-between overflow-hidden bg-night p-12 lg:flex xl:p-16">
         <div
           className="pointer-events-none absolute inset-0"
           style={{
             background:
-              "radial-gradient(900px 620px at 4% -8%, rgba(254,125,18,0.20), transparent 62%), radial-gradient(760px 680px at 108% 108%, rgba(14,165,233,0.14), transparent 64%)",
+              "radial-gradient(900px 620px at 4% -8%, rgba(224,90,71,0.22), transparent 62%), radial-gradient(760px 680px at 108% 108%, rgba(56,189,248,0.12), transparent 64%)",
           }}
         />
         <div
@@ -138,7 +138,7 @@ export function LoginPage() {
           <h1 className="mt-6 text-[2.65rem] font-bold leading-[1.08] tracking-tight text-white xl:text-[3.2rem]">
             La gestion du matériel
             <br />
-            <span className="bg-gradient-to-r from-brand-300 via-amber-200 to-brand-400 bg-clip-text text-transparent">
+            <span className="bg-gradient-to-r from-brand-300 via-brand-400 to-brand-500 bg-clip-text text-transparent">
               plus simple au quotidien.
             </span>
           </h1>
@@ -176,7 +176,7 @@ export function LoginPage() {
       </aside>
 
       {/* Formulaire */}
-      <main className="relative flex min-h-screen flex-col overflow-hidden bg-[#f6f7f9]">
+      <main className="relative flex min-h-screen flex-col overflow-hidden bg-surface-2">
         <div className="pointer-events-none absolute inset-0">
           <div className="absolute -right-24 -top-24 h-72 w-72 rounded-full bg-brand-200/30 blur-3xl" />
           <div className="absolute -bottom-20 -left-20 h-72 w-72 rounded-full bg-sky-200/20 blur-3xl" />
@@ -186,13 +186,13 @@ export function LoginPage() {
           <div className="w-full max-w-[430px] animate-fade-in">
             <div className="mb-8 flex items-center justify-between lg:hidden">
               <BrandMark compact onLight />
-              <span className="rounded-full border border-ink-200 bg-white px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-ink-500">
+              <span className="rounded-full border border-ink-200 bg-surface px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-ink-500">
                 Espace interne
               </span>
             </div>
 
-            <div className="overflow-hidden rounded-[26px] border border-white bg-white shadow-[0_24px_70px_-30px_rgba(13,17,25,0.35)]">
-              <div className="h-1 w-full bg-gradient-to-r from-brand-500 via-brand-400 to-amber-300" />
+            <div className="overflow-hidden rounded-[26px] border border-ink-200 bg-surface shadow-[0_24px_70px_-30px_rgba(0,0,0,0.65)]">
+              <div className="h-1 w-full bg-gradient-to-r from-brand-500 via-brand-400 to-brand-300" />
               <div className="p-7 sm:p-9">
                 <div className="flex items-start justify-between gap-4">
                   <div className="min-w-0">
@@ -207,7 +207,7 @@ export function LoginPage() {
                       Saisissez vos identifiants pour accéder à votre espace de gestion.
                     </p>
                   </div>
-                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-ink-950 text-white shadow-lg shadow-ink-950/15">
+                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-night text-white shadow-lg shadow-black/20">
                     <LockKeyhole size={19} />
                   </span>
                 </div>

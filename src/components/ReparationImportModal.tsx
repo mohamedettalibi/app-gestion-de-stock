@@ -164,7 +164,7 @@ export function ReparationImportModal({
                 setReport(null);
                 setError(null);
               }}
-              className="block w-full cursor-pointer rounded-xl border border-ink-200 bg-white px-3 py-2 text-xs text-ink-700 file:mr-3 file:rounded-lg file:border-0 file:bg-ink-950 file:px-3 file:py-1.5 file:text-[11px] file:font-semibold file:text-white"
+              className="block w-full cursor-pointer rounded-xl border border-ink-200 bg-surface px-3 py-2 text-xs text-ink-700 file:mr-3 file:rounded-lg file:border-0 file:bg-night file:px-3 file:py-1.5 file:text-[11px] file:font-semibold file:text-white"
             />
             <p className="mt-1.5 text-[11px] text-ink-400">
               Colonnes attendues : N°ORDRE, DATE PERCEPTION, REFERENCE, N° FICHE ARRIVEE,
@@ -240,7 +240,7 @@ export function ReparationImportModal({
         {preview && !report ? (
           <>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <div className="rounded-xl border border-ink-100 bg-white p-3">
+              <div className="rounded-xl border border-ink-100 bg-surface p-3">
                 <p className="text-[10px] font-semibold uppercase tracking-wide text-ink-400">
                   Lignes analysées
                 </p>
@@ -297,7 +297,7 @@ export function ReparationImportModal({
                 </div>
                 <div className="max-h-64 overflow-auto">
                   <table className="w-full min-w-[760px] text-left text-[11px]">
-                    <thead className="sticky top-0 bg-white text-[10px] uppercase tracking-wide text-ink-400">
+                    <thead className="sticky top-0 bg-surface text-[10px] uppercase tracking-wide text-ink-400">
                       <tr className="border-b border-ink-100">
                         <th className="px-3 py-2 font-semibold">N°ORDRE</th>
                         <th className="px-3 py-2 font-semibold">DATE PERCEPTION</th>
@@ -352,7 +352,7 @@ function IssueList({
   tone: "rose" | "amber";
 }) {
   return (
-    <details className="rounded-xl border border-ink-100 bg-white/70 px-3.5 py-2.5" open={issues.length <= 5}>
+    <details className="rounded-xl border border-ink-100 bg-surface/70 px-3.5 py-2.5" open={issues.length <= 5}>
       <summary className="cursor-pointer text-[11px] font-semibold text-ink-700">
         {title} ({issues.length})
       </summary>

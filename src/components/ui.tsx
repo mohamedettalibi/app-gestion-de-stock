@@ -24,7 +24,7 @@ import { ROLE_LABELS, type Role } from "../types";
 /* -------------------------------------------------------------------------- */
 
 type ButtonVariant = "primary" | "secondary" | "ghost" | "danger" | "success" | "outline";
-type ButtonSize = "sm" | "md" | "lg" | "icon";
+type ButtonSize = "sm" | "compact" | "md" | "lg" | "icon";
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: ButtonVariant;
@@ -38,7 +38,7 @@ const BUTTON_VARIANTS: Record<ButtonVariant, string> = {
   primary:
     "bg-brand-600 text-white shadow-sm hover:bg-brand-700 focus-visible:ring-brand-500/25",
   secondary:
-    "border border-ink-200 bg-white text-ink-700 shadow-sm hover:border-ink-300 hover:bg-ink-50 focus-visible:ring-ink-400/20",
+    "border border-ink-200 bg-surface text-ink-700 shadow-sm hover:border-ink-300 hover:bg-surface-3 focus-visible:ring-ink-400/20",
   ghost:
     "text-ink-600 hover:bg-ink-100 hover:text-ink-900 focus-visible:ring-ink-400/20",
   danger:
@@ -46,11 +46,12 @@ const BUTTON_VARIANTS: Record<ButtonVariant, string> = {
   success:
     "bg-emerald-600 text-white shadow-sm hover:bg-emerald-700 focus-visible:ring-emerald-500/25",
   outline:
-    "border border-ink-200 bg-transparent text-ink-700 hover:bg-white focus-visible:ring-ink-400/20",
+    "border border-ink-200 bg-transparent text-ink-700 hover:bg-surface focus-visible:ring-ink-400/20",
 };
 
 const BUTTON_SIZES: Record<ButtonSize, string> = {
   sm: "h-9 gap-1.5 px-3 text-xs",
+  compact: "h-9 gap-1.5 px-2.5 text-xs",
   md: "h-10 gap-2 px-4 text-sm",
   lg: "h-11 gap-2 px-5 text-sm",
   icon: "h-9 w-9 p-0",
@@ -111,7 +112,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
   const inputId = id ?? generatedId;
 
   return (
-    <div className="w-full">
+    <div className="w-full min-w-0">
       {label ? (
         <label htmlFor={inputId} className="mb-1.5 flex items-center gap-1 text-xs font-semibold text-ink-700">
           {label}
@@ -130,7 +131,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
           required={required}
           aria-invalid={Boolean(error)}
           className={cx(
-            "input-base",
+            "input-base min-w-0",
             leadingIcon && "pl-10",
             trailing && "pr-11",
             error && "border-rose-300 focus:border-rose-400 focus:ring-rose-500/10",
@@ -165,7 +166,7 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(function Select
   const selectId = id ?? generatedId;
 
   return (
-    <div className="w-full">
+    <div className="w-full min-w-0">
       {label ? (
         <label htmlFor={selectId} className="mb-1.5 flex items-center gap-1 text-xs font-semibold text-ink-700">
           {label}
@@ -178,7 +179,7 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(function Select
         required={required}
         aria-invalid={Boolean(error)}
         className={cx(
-          "select-base",
+          "select-base min-w-0",
           error && "border-rose-300 focus:border-rose-400 focus:ring-rose-500/10",
           className,
         )}
@@ -382,7 +383,7 @@ export function Avatar({
     lg: "h-12 w-12 text-sm",
   };
   const tones = {
-    dark: "bg-ink-900 text-white",
+    dark: "bg-night text-white",
     brand: "bg-brand-100 text-brand-700",
     light: "bg-white/10 text-white ring-1 ring-white/15",
   };
@@ -415,13 +416,17 @@ export function PageHeader({
   eyebrow?: ReactNode;
 }) {
   return (
-    <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-      <div className="min-w-0">
+    <div className="flex min-w-0 flex-wrap items-end justify-between gap-4">
+      <div className="min-w-0 flex-1 basis-[260px]">
         {eyebrow ? <div className="mb-2 flex items-center gap-2">{eyebrow}</div> : null}
         <h1 className="text-2xl font-bold tracking-tight text-ink-950">{title}</h1>
         {subtitle ? <p className="mt-1 max-w-3xl text-sm text-ink-500">{subtitle}</p> : null}
       </div>
-      {actions ? <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div> : null}
+      {actions ? (
+        <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center gap-2 sm:justify-end">
+          {actions}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -569,7 +574,7 @@ export function Pagination({
             <select
               value={pageSize}
               onChange={(event) => onPageSizeChange(Number(event.target.value))}
-              className="rounded-lg border border-ink-200 bg-white px-2 py-1 text-xs font-medium text-ink-700 outline-none focus:border-brand-400"
+              className="rounded-lg border border-ink-200 bg-surface px-2 py-1 text-xs font-medium text-ink-700 outline-none focus:border-brand-400"
             >
               {pageSizeOptions.map((option) => (
                 <option key={option} value={option}>
@@ -666,7 +671,7 @@ export function Modal({
   return createPortal(
     <div
       data-modal-overlay
-      className="fixed inset-0 z-50 overflow-y-auto bg-ink-950/45 p-4 backdrop-blur-[2px] sm:p-6"
+      className="fixed inset-0 z-50 overflow-y-auto bg-black/60 p-4 backdrop-blur-[2px] sm:p-6"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
@@ -678,7 +683,7 @@ export function Modal({
           aria-modal="true"
           aria-label={title}
           className={cx(
-            "flex max-h-[calc(100vh-2rem)] w-full animate-scale-in flex-col overflow-hidden rounded-2xl border border-white/50 bg-white shadow-float sm:max-h-[calc(100vh-4rem)]",
+            "flex max-h-[calc(100vh-2rem)] w-full animate-scale-in flex-col overflow-hidden rounded-2xl border border-ink-200 bg-surface shadow-float sm:max-h-[calc(100vh-4rem)]",
             MODAL_SIZES[size],
           )}
           onMouseDown={(event) => event.stopPropagation()}
@@ -792,7 +797,7 @@ export function Tabs({
   onChange: (id: string) => void;
 }) {
   return (
-    <div className="flex flex-wrap gap-1 rounded-xl border border-ink-200 bg-white p-1 shadow-sm">
+    <div className="flex flex-wrap gap-1 rounded-xl border border-ink-200 bg-surface p-1 shadow-sm">
       {tabs.map((tab) => {
         const Icon = tab.icon;
         const isActive = tab.id === active;
@@ -804,7 +809,7 @@ export function Tabs({
             className={cx(
               "inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition",
               isActive
-                ? "bg-ink-950 text-white shadow-sm"
+                ? "bg-night text-white shadow-sm"
                 : "text-ink-500 hover:bg-ink-50 hover:text-ink-800",
             )}
           >

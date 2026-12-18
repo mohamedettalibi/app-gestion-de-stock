@@ -107,7 +107,7 @@ function Section({
   children: ReactNode;
 }) {
   return (
-    <section className="rounded-xl border border-ink-100 bg-white p-4">
+    <section className="rounded-xl border border-ink-100 bg-surface p-4">
       <div className="mb-3 flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.12em] text-ink-500">
         <Icon size={14} className="text-brand-500" />
         {title}

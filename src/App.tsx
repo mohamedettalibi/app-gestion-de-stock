@@ -9,7 +9,8 @@ import { AdminPage } from "./pages/AdminPage";
 import { Sidebar } from "./components/Sidebar";
 import { Topbar } from "./components/Topbar";
 import { ChangePasswordModal } from "./components/ChangePasswordModal";
-import { UrgentRepairsModal } from "./components/UrgentRepairsModal";
+import { LoginReminderToast } from "./components/LoginReminderToast";
+import { useSidebarState } from "./hooks/useSidebarState";
 import { api } from "./lib/api";
 import { roleHasGlobalScope } from "./types";
 import type {
@@ -28,12 +29,12 @@ const PAGE_TITLES: Record<AppView, string> = {
 
 function Splash() {
   return (
-    <div className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden bg-ink-950">
+    <div className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden bg-night">
       <div
         className="pointer-events-none absolute inset-0"
         style={{
           background:
-            "radial-gradient(600px 400px at 50% 40%, rgba(249,115,22,0.16), transparent 70%)",
+            "radial-gradient(600px 400px at 50% 40%, rgba(224,90,71,0.18), transparent 70%)",
         }}
       />
       <div className="relative flex flex-col items-center">
@@ -61,39 +62,84 @@ function AuthenticatedApp() {
   const [reparationPreset, setReparationPreset] = useState<ReparationPreset>({});
   const [reparationKey, setReparationKey] = useState(0);
   const [passwordOpen, setPasswordOpen] = useState(false);
+  const {
+    isSidebarCollapsed,
+    isMobileDrawerOpen,
+    isTransitioning: isSidebarTransitioning,
+    toggleSidebar,
+    openSidebar,
+    closeMobileDrawer,
+  } = useSidebarState();
   const [urgentRepairs, setUrgentRepairs] = useState<Reparation[]>([]);
-  const [urgentOpen, setUrgentOpen] = useState(false);
-  // Un seul rappel par ouverture de session (réinitialisé à la déconnexion).
-  const urgentCheckedFor = useRef<number | null>(null);
+  const [reminderOpen, setReminderOpen] = useState(false);
+  // Le rappel de connexion est affiché une seule fois par session utilisateur.
+  const reminderCheckedFor = useRef<string | null>(null);
 
   useEffect(() => {
     if (!user) {
-      urgentCheckedFor.current = null;
-      setUrgentOpen(false);
+      reminderCheckedFor.current = null;
+      setReminderOpen(false);
+      setUrgentRepairs([]);
       return;
     }
     if (user.mustChangePassword) return;
     const canRepair =
       roleHasGlobalScope(user.role) || user.serviceGestionReparation !== false;
-    if (!canRepair || urgentCheckedFor.current === user.id) return;
-    urgentCheckedFor.current = user.id;
+    if (!canRepair) {
+      setUrgentRepairs([]);
+      setReminderOpen(false);
+      return;
+    }
 
-    api
-      .listReparations({})
-      .then((all) => {
-        const pending = all
-          .filter(
-            (item) =>
-              item.situationActuelle === "INSTANCE" || item.situationActuelle === null,
-          )
-          .sort((a, b) => b.datePerception.localeCompare(a.datePerception));
-        if (pending.length > 0) {
+    let active = true;
+    const reminderKey = `atelier_login_reminder_shown_${user.id}`;
+    const load = (allowReminder: boolean) => {
+      api
+        .listReparations({})
+        .then((all) => {
+          if (!active) return;
+          const pending = all
+            .filter(
+              (item) =>
+                item.situationActuelle === "INSTANCE" || item.situationActuelle === null,
+            )
+            .sort((a, b) => b.datePerception.localeCompare(a.datePerception));
           setUrgentRepairs(pending);
-          setUrgentOpen(true);
-        }
-      })
-      // Rappel informatif : une erreur réseau ne doit pas gêner la connexion.
-      .catch(() => undefined);
+          if (pending.length === 0) {
+            setReminderOpen(false);
+            return;
+          }
+          if (!allowReminder || reminderCheckedFor.current === reminderKey) return;
+
+          let alreadyShown = false;
+          try {
+            alreadyShown = window.sessionStorage.getItem(reminderKey) === "1";
+          } catch {
+            alreadyShown = false;
+          }
+          if (alreadyShown) {
+            reminderCheckedFor.current = reminderKey;
+            return;
+          }
+          try {
+            window.sessionStorage.setItem(reminderKey, "1");
+          } catch {
+            // sessionStorage indisponible : le ref évite un double affichage.
+          }
+          reminderCheckedFor.current = reminderKey;
+          setReminderOpen(true);
+        })
+        // Rappel informatif : une erreur réseau ne doit pas gêner la connexion.
+        .catch(() => undefined);
+    };
+
+    load(true);
+    const onDataChanged = () => load(false);
+    window.addEventListener("atelierpro:data-changed", onDataChanged);
+    return () => {
+      active = false;
+      window.removeEventListener("atelierpro:data-changed", onDataChanged);
+    };
   }, [user]);
 
   useEffect(() => {
@@ -123,12 +169,12 @@ function AuthenticatedApp() {
   // n'est montée : cela évite les appels API refusés et force le changement.
   if (user.mustChangePassword) {
     return (
-      <div className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden bg-ink-950 px-4">
+      <div className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden bg-night px-4">
         <div
           className="pointer-events-none absolute inset-0"
           style={{
             background:
-              "radial-gradient(620px 420px at 50% 40%, rgba(249,115,22,0.16), transparent 70%)",
+              "radial-gradient(620px 420px at 50% 40%, rgba(224,90,71,0.18), transparent 70%)",
           }}
         />
         <div className="relative w-full max-w-md rounded-3xl border border-white/10 bg-white/[0.04] p-7 text-center shadow-2xl backdrop-blur">
@@ -161,18 +207,21 @@ function AuthenticatedApp() {
   }
 
   const openEquipment = (preset: EquipmentPreset = {}) => {
+    closeMobileDrawer();
     setEquipmentPreset(preset);
     setEquipmentKey((value) => value + 1);
     setView("equipment");
   };
 
   const openReparations = (preset: ReparationPreset = {}) => {
+    closeMobileDrawer();
     setReparationPreset(preset);
     setReparationKey((value) => value + 1);
     setView("reparations");
   };
 
   const navigate = (nextView: AppView) => {
+    closeMobileDrawer();
     if (nextView === "equipment") {
       setEquipmentPreset({});
       setEquipmentKey((value) => value + 1);
@@ -185,7 +234,14 @@ function AuthenticatedApp() {
   };
 
   return (
-    <div className="min-h-screen bg-[#f5f6f8]">
+    <div className="min-h-screen bg-surface-2">
+      {isMobileDrawerOpen ? (
+        <div
+          className="fixed inset-0 z-30 bg-black/60 backdrop-blur-[2px] lg:hidden"
+          onClick={closeMobileDrawer}
+          aria-hidden="true"
+        />
+      ) : null}
       <Sidebar
         user={user}
         services={services}
@@ -200,10 +256,31 @@ function AuthenticatedApp() {
             openEquipment({ serviceId });
           }
         }}
+        onClose={closeMobileDrawer}
+        collapsed={isSidebarCollapsed}
+        onToggle={toggleSidebar}
+        transitioning={isSidebarTransitioning}
+        mobileOpen={isMobileDrawerOpen}
       />
-      <div className="ml-[264px] min-h-screen">
-        <Topbar pageTitle={PAGE_TITLES[view]} onOpenPassword={() => setPasswordOpen(true)} />
-        <main className="mx-auto w-full max-w-[1600px] px-6 py-6 xl:px-8 xl:py-7">
+      <div
+        className={`min-h-screen min-w-0 overflow-x-hidden transition-all duration-200 ease-in-out ${
+          isSidebarCollapsed ? "lg:ml-[92px]" : "lg:ml-[264px]"
+        }`}
+      >
+        <Topbar
+          pageTitle={PAGE_TITLES[view]}
+          onOpenPassword={() => setPasswordOpen(true)}
+          onOpenEquipment={openEquipment}
+          onOpenReparations={openReparations}
+          onGoDashboard={() => navigate("dashboard")}
+          notificationCount={urgentRepairs.length}
+          pendingRepairs={urgentRepairs}
+          sidebarCollapsed={isSidebarCollapsed}
+          mobileDrawerOpen={isMobileDrawerOpen}
+          sidebarTransitioning={isSidebarTransitioning}
+          onOpenSidebar={openSidebar}
+        />
+        <main className="mx-auto w-full min-w-0 max-w-[1600px] overflow-x-hidden px-6 py-6 xl:px-8 xl:py-7">
           {view === "dashboard" ? (
             <DashboardPage
               onOpenEquipment={openEquipment}
@@ -231,12 +308,20 @@ function AuthenticatedApp() {
         }}
       />
 
-      <UrgentRepairsModal
-        open={urgentOpen}
-        onClose={() => setUrgentOpen(false)}
-        repairs={urgentRepairs}
-        onViewAll={() => openReparations()}
-      />
+      {reminderOpen && urgentRepairs.length > 0 ? (
+        <LoginReminderToast
+          repairs={urgentRepairs}
+          onClose={() => setReminderOpen(false)}
+          onView={() => {
+            setReminderOpen(false);
+            if (urgentRepairs.length === 1) {
+              openReparations({ search: String(urgentRepairs[0].numeroOrdre) });
+            } else {
+              openReparations();
+            }
+          }}
+        />
+      ) : null}
     </div>
   );
 }

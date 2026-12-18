@@ -332,9 +332,9 @@ export function ReparationsPage({ preset }: { preset?: ReparationPreset }) {
         }
       />
 
-      <div className="card p-4">
-        <div className="flex flex-col gap-3 xl:flex-row xl:items-end">
-          <div className="min-w-[240px] flex-1">
+      <div className="card min-w-0 p-4">
+        <div className="grid min-w-0 grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
+          <div className="min-w-0 md:col-span-2 xl:col-span-1">
             <Input
               label="Recherche multi-critères"
               placeholder="N° ordre, référence, désignation, n° série, panne, diagnostic, observation…"
@@ -360,7 +360,7 @@ export function ReparationsPage({ preset }: { preset?: ReparationPreset }) {
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:w-auto xl:min-w-[720px]">
+          <div className="min-w-0">
             <Select
               label="Situation actuelle"
               value={situation}
@@ -373,6 +373,9 @@ export function ReparationsPage({ preset }: { preset?: ReparationPreset }) {
                 </option>
               ))}
             </Select>
+          </div>
+
+          <div className="min-w-0">
             <Select
               label="Nature d'intervention"
               value={nature}
@@ -385,6 +388,9 @@ export function ReparationsPage({ preset }: { preset?: ReparationPreset }) {
                 </option>
               ))}
             </Select>
+          </div>
+
+          <div className="min-w-0">
             {isGlobal ? (
               <Select
                 label="Atelier"
@@ -399,48 +405,36 @@ export function ReparationsPage({ preset }: { preset?: ReparationPreset }) {
                 ))}
               </Select>
             ) : (
-              <div className="flex flex-col justify-end">
+              <div className="flex min-w-0 flex-col justify-end">
                 <span className="mb-1.5 text-xs font-semibold text-ink-700">Atelier</span>
-                <div className="flex h-[42px] items-center rounded-xl border border-ink-200 bg-ink-50 px-3 text-xs font-medium text-ink-600">
+                <div className="flex h-[42px] min-w-0 items-center rounded-xl border border-ink-200 bg-ink-50 px-3 text-xs font-medium text-ink-600">
                   <span className="truncate">{user.serviceNom}</span>
                 </div>
               </div>
             )}
           </div>
+        </div>
 
-          <div className="flex items-center gap-2 xl:pb-0.5">
-            <Button
-              variant="ghost"
-              size="md"
-              leftIcon={<FilterX size={15} />}
-              onClick={resetFilters}
-              disabled={!hasFilters}
-            >
-              Réinitialiser
-            </Button>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-ink-100 pt-3">
+          <div className="grid w-full min-w-0 grid-cols-1 gap-3 sm:max-w-[420px] sm:grid-cols-2">
+            <Input
+              label="Date perception du"
+              type="date"
+              value={dateFrom}
+              max={dateTo || undefined}
+              onChange={(event) => setDateFrom(event.target.value)}
+            />
+            <Input
+              label="Date perception au"
+              type="date"
+              value={dateTo}
+              min={dateFrom || undefined}
+              onChange={(event) => setDateTo(event.target.value)}
+            />
           </div>
-        </div>
 
-        <div className="mt-3 grid grid-cols-1 gap-3 border-t border-ink-100 pt-3 sm:grid-cols-2 xl:max-w-[540px]">
-          <Input
-            label="Date perception du"
-            type="date"
-            value={dateFrom}
-            max={dateTo || undefined}
-            onChange={(event) => setDateFrom(event.target.value)}
-          />
-          <Input
-            label="Date perception au"
-            type="date"
-            value={dateTo}
-            min={dateFrom || undefined}
-            onChange={(event) => setDateTo(event.target.value)}
-          />
-        </div>
-
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-ink-100 pt-3 text-[11px] text-ink-400">
-          <div className="flex flex-wrap items-center gap-3">
-            <span>
+          <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2">
+            <span className="shrink-0 whitespace-nowrap text-[11px] text-ink-400">
               {loading && reparations.length > 0 ? (
                 <span className="flex items-center gap-1.5">
                   <RefreshCw size={12} className="animate-spin" />
@@ -455,25 +449,41 @@ export function ReparationsPage({ preset }: { preset?: ReparationPreset }) {
                 </>
               )}
             </span>
-            <span className="flex items-center gap-1.5 rounded-full bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-600">
+            <span className="shrink-0 whitespace-nowrap rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-600">
               {counters.repare} réparé(s)
             </span>
-            <span className="flex items-center gap-1.5 rounded-full bg-rose-50 px-2 py-0.5 font-semibold text-rose-600">
+            <span className="shrink-0 whitespace-nowrap rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-600">
               {counters.nonRepare} non réparé(s)
             </span>
-            <span className="flex items-center gap-1.5 rounded-full bg-amber-50 px-2 py-0.5 font-semibold text-amber-600">
+            <span className="shrink-0 whitespace-nowrap rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-600">
               {counters.instance} en instance
             </span>
-            <span className="flex items-center gap-1.5 rounded-full bg-ink-100 px-2 py-0.5 font-semibold text-ink-600">
+            <span className="shrink-0 whitespace-nowrap rounded-full bg-ink-100 px-2 py-0.5 text-[11px] font-semibold text-ink-600">
               {counters.reforme} réformé(s)
             </span>
-            <span className="flex items-center gap-1.5 rounded-full bg-sky-50 px-2 py-0.5 font-semibold text-sky-600">
+            <span className="shrink-0 whitespace-nowrap rounded-full bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-sky-600">
               {counters.enCours} en cours
             </span>
+            <Button
+              variant="secondary"
+              size="compact"
+              leftIcon={<FilterX size={14} />}
+              onClick={resetFilters}
+              disabled={!hasFilters}
+              className="shrink-0 whitespace-nowrap"
+            >
+              Réinitialiser
+            </Button>
           </div>
+        </div>
+
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-ink-100 pt-3 text-[11px] text-ink-400">
           <span className="flex items-center gap-1.5">
             <Search size={12} />
             Modèle officiel · 20 colonnes Excel
+          </span>
+          <span className="whitespace-nowrap">
+            {hasFilters ? "Filtres actifs" : "Tous les dossiers"}
           </span>
         </div>
       </div>

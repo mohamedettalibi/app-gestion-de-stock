@@ -6,38 +6,47 @@
   html {
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
+    color-scheme: dark;
   }
 
   body {
-    @apply bg-[#f5f6f8] text-ink-900 font-sans;
+    @apply bg-surface-2 text-ink-900 font-sans;
     min-height: 100vh;
   }
 
   ::selection {
-    @apply bg-brand-200 text-ink-950;
+    @apply bg-brand-500/30 text-white;
   }
 
-  input[type="date"]::-webkit-calendar-picker-indicator {
+  input[type="date"]::-webkit-calendar-picker-indicator,
+  input[type="datetime-local"]::-webkit-calendar-picker-indicator,
+  input[type="time"]::-webkit-calendar-picker-indicator {
     cursor: pointer;
-    opacity: 0.55;
+    opacity: 0.7;
+    filter: invert(1);
+  }
+
+  select option {
+    background-color: #1e242b;
+    color: #f3f5f8;
   }
 }
 
 @layer components {
   .card {
-    @apply rounded-2xl border border-ink-100/90 bg-white shadow-card;
+    @apply rounded-2xl border border-ink-100 bg-surface shadow-card;
   }
 
   .input-base {
-    @apply w-full rounded-xl border border-ink-200 bg-white px-3.5 py-2.5 text-sm text-ink-900
+    @apply w-full min-w-0 rounded-xl border border-ink-200 bg-surface-2 px-3.5 py-2.5 text-sm text-ink-900
       shadow-sm outline-none transition placeholder:text-ink-400
-      focus:border-brand-400 focus:ring-4 focus:ring-brand-500/10
+      focus:border-brand-500 focus:ring-4 focus:ring-brand-500/15
       disabled:cursor-not-allowed disabled:bg-ink-50 disabled:text-ink-500;
   }
 
   .select-base {
     @apply input-base appearance-none bg-[length:16px] bg-[right_12px_center] bg-no-repeat pr-10;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' viewBox='0 0 24 24' stroke='%2368778d' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' viewBox='0 0 24 24' stroke='%238B97A8' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   }
 
   .textarea-base {
@@ -45,10 +54,162 @@
   }
 }
 
+/* -------------------------------------------------------------------------- */
+/*                    Habillage sombre de la charte AtelierPro                */
+/* -------------------------------------------------------------------------- */
+
+/*
+ * Les composants historiques utilisent les palettes Tailwind « 50/100 » pour
+ * les fonds de badges et les alertes. Ces règles les transposent en surfaces
+ * teintées lisibles sur le thème sombre, sans toucher aux accents pleins
+ * (boutons, pastilles, graphiques).
+ */
+[class~="bg-brand-50"],
+[class~="bg-brand-50/30"] {
+  background-color: rgba(224, 90, 71, 0.12) !important;
+}
+[class~="bg-brand-100"] {
+  background-color: rgba(224, 90, 71, 0.18) !important;
+}
+[class~="bg-brand-200"],
+[class~="bg-brand-200/30"] {
+  background-color: rgba(224, 90, 71, 0.22) !important;
+}
+
+[class~="bg-rose-50"],
+[class~="bg-rose-50/60"] {
+  background-color: rgba(224, 90, 71, 0.12) !important;
+}
+[class~="bg-rose-100"] {
+  background-color: rgba(224, 90, 71, 0.2) !important;
+}
+
+[class~="bg-emerald-50"],
+[class~="bg-emerald-50/50"] {
+  background-color: rgba(34, 197, 94, 0.12) !important;
+}
+[class~="bg-emerald-100"] {
+  background-color: rgba(34, 197, 94, 0.2) !important;
+}
+
+[class~="bg-amber-50"],
+[class~="bg-amber-50/60"] {
+  background-color: rgba(245, 158, 11, 0.13) !important;
+}
+
+[class~="bg-sky-50"] {
+  background-color: rgba(56, 189, 248, 0.12) !important;
+}
+[class~="bg-sky-100"] {
+  background-color: rgba(56, 189, 248, 0.2) !important;
+}
+[class~="bg-sky-200/20"] {
+  background-color: rgba(56, 189, 248, 0.08) !important;
+}
+
+[class~="bg-violet-50"] {
+  background-color: rgba(139, 92, 246, 0.14) !important;
+}
+[class~="bg-violet-100"] {
+  background-color: rgba(139, 92, 246, 0.2) !important;
+}
+
+[class~="bg-zinc-100"] {
+  background-color: rgba(148, 163, 184, 0.16) !important;
+}
+
+/* Texte des accents : éclairci pour rester lisible sur les surfaces sombres. */
+[class~="text-brand-300"] { color: #f6c2b9 !important; }
+[class~="text-brand-500"] { color: #ee8676 !important; }
+[class~="text-brand-600"] { color: #f09a8d !important; }
+[class~="text-brand-700"] { color: #f4b4aa !important; }
+
+[class~="text-rose-300"] { color: #fca5a5 !important; }
+[class~="text-rose-400"] { color: #f87171 !important; }
+[class~="text-rose-500"] { color: #f87171 !important; }
+[class~="text-rose-600"] { color: #fca5a5 !important; }
+[class~="text-rose-700"] { color: #fecaca !important; }
+[class~="text-rose-900"] { color: #fee2e2 !important; }
+
+[class~="text-emerald-300"] { color: #86efac !important; }
+[class~="text-emerald-400"] { color: #4ade80 !important; }
+[class~="text-emerald-500"] { color: #4ade80 !important; }
+[class~="text-emerald-600"] { color: #86efac !important; }
+[class~="text-emerald-700"] { color: #bbf7d0 !important; }
+[class~="text-emerald-700/80"] { color: rgba(187, 247, 208, 0.8) !important; }
+[class~="text-emerald-800"] { color: #d1fae5 !important; }
+[class~="text-emerald-900"] { color: #ecfdf5 !important; }
+
+[class~="text-amber-200"] { color: #fde68a !important; }
+[class~="text-amber-500"] { color: #fbbf24 !important; }
+[class~="text-amber-600"] { color: #fcd34d !important; }
+[class~="text-amber-700"] { color: #fde68a !important; }
+[class~="text-amber-700/80"] { color: rgba(253, 230, 138, 0.8) !important; }
+[class~="text-amber-800"] { color: #fef3c7 !important; }
+
+[class~="text-sky-300"] { color: #7dd3fc !important; }
+[class~="text-sky-600"] { color: #7dd3fc !important; }
+[class~="text-sky-700"] { color: #bae6fd !important; }
+[class~="text-sky-800"] { color: #e0f2fe !important; }
+[class~="text-sky-900"] { color: #f0f9ff !important; }
+
+[class~="text-violet-300"] { color: #c4b5fd !important; }
+[class~="text-violet-600"] { color: #c4b5fd !important; }
+[class~="text-violet-700"] { color: #ddd6fe !important; }
+
+[class~="text-zinc-600"] { color: #cbd5e1 !important; }
+
+/* Bordures des états, discrètes mais visibles sur les cartes sombres. */
+[class~="border-brand-100"] { border-color: rgba(224, 90, 71, 0.24) !important; }
+[class~="border-brand-200"] { border-color: rgba(224, 90, 71, 0.38) !important; }
+[class~="border-brand-400"] { border-color: rgba(224, 90, 71, 0.62) !important; }
+
+[class~="border-rose-100"] { border-color: rgba(224, 90, 71, 0.24) !important; }
+[class~="border-rose-200"] { border-color: rgba(224, 90, 71, 0.38) !important; }
+[class~="border-rose-300"] { border-color: rgba(248, 113, 113, 0.55) !important; }
+[class~="border-rose-400"] { border-color: rgba(248, 113, 113, 0.7) !important; }
+
+[class~="border-emerald-100"] { border-color: rgba(34, 197, 94, 0.24) !important; }
+[class~="border-emerald-200"] { border-color: rgba(34, 197, 94, 0.38) !important; }
+
+[class~="border-amber-100"] { border-color: rgba(245, 158, 11, 0.24) !important; }
+[class~="border-amber-200"] { border-color: rgba(245, 158, 11, 0.38) !important; }
+[class~="border-amber-400/20"] { border-color: rgba(245, 158, 11, 0.32) !important; }
+
+[class~="border-sky-100"] { border-color: rgba(56, 189, 248, 0.24) !important; }
+[class~="border-sky-200"] { border-color: rgba(56, 189, 248, 0.38) !important; }
+
+[class~="border-violet-100"] { border-color: rgba(139, 92, 246, 0.26) !important; }
+[class~="border-violet-200"] { border-color: rgba(139, 92, 246, 0.4) !important; }
+
+[class~="border-zinc-200"] { border-color: rgba(148, 163, 184, 0.3) !important; }
+
+[class~="ring-brand-50"] { --tw-ring-color: rgba(224, 90, 71, 0.22) !important; }
+
+/* Survols des actions colorées. */
+[class~="hover:bg-rose-50"]:hover { background-color: rgba(224, 90, 71, 0.16) !important; }
+[class~="hover:bg-rose-100"]:hover { background-color: rgba(224, 90, 71, 0.24) !important; }
+[class~="hover:bg-emerald-50"]:hover { background-color: rgba(34, 197, 94, 0.16) !important; }
+[class~="hover:bg-emerald-100"]:hover { background-color: rgba(34, 197, 94, 0.24) !important; }
+[class~="hover:bg-amber-50"]:hover { background-color: rgba(245, 158, 11, 0.16) !important; }
+[class~="hover:bg-sky-50"]:hover { background-color: rgba(56, 189, 248, 0.16) !important; }
+[class~="hover:border-rose-200"]:hover { border-color: rgba(224, 90, 71, 0.38) !important; }
+
+/* Survols des textes colorés : tons éclaircis sur fond sombre. */
+[class~="hover:text-brand-600"]:hover { color: #f09a8d !important; }
+[class~="hover:text-brand-700"]:hover { color: #f4b4aa !important; }
+[class~="group-hover:text-brand-600"]:hover { color: #ee8676 !important; }
+[class~="group-hover:text-brand-700"]:hover { color: #f4b4aa !important; }
+[class~="hover:text-amber-600"]:hover { color: #fcd34d !important; }
+[class~="hover:text-amber-700"]:hover { color: #fde68a !important; }
+[class~="hover:text-emerald-700"]:hover { color: #bbf7d0 !important; }
+[class~="hover:text-rose-600"]:hover { color: #fca5a5 !important; }
+[class~="hover:text-sky-600"]:hover { color: #7dd3fc !important; }
+
 /* Fine scrollbars for the desktop shell */
 * {
   scrollbar-width: thin;
-  scrollbar-color: #c3cad5 transparent;
+  scrollbar-color: #3a4451 transparent;
 }
 
 *::-webkit-scrollbar {
@@ -61,14 +222,14 @@
 }
 
 *::-webkit-scrollbar-thumb {
-  background: #c3cad5;
+  background: #3a4451;
   border: 2px solid transparent;
   border-radius: 9999px;
   background-clip: content-box;
 }
 
 *::-webkit-scrollbar-thumb:hover {
-  background: #98a3b3;
+  background: #4e5a69;
   border: 2px solid transparent;
   background-clip: content-box;
 }
@@ -77,6 +238,25 @@
 .recharts-wrapper,
 .recharts-surface {
   outline: none;
+}
+
+/* Barre latérale : défilement conservé, scrollbar native masquée. */
+.sidebar-scroll {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.sidebar-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+@keyframes reminder-progress {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
 }
 
 .recharts-default-tooltip {
@@ -126,6 +306,19 @@
     background: #fff !important;
   }
 
+  /* La fiche doit rester lisible sur papier blanc malgré le thème sombre. */
+  #print-fiche,
+  #print-fiche * {
+    color: #111827 !important;
+    border-color: #d1d5db !important;
+  }
+
+  #print-fiche * {
+    background-color: transparent !important;
+    box-shadow: none !important;
+    --tw-ring-color: transparent !important;
+  }
+
   [data-modal-overlay] {
     position: static !important;
     overflow: visible !important;
@@ -140,6 +333,7 @@
     border: none !important;
     border-radius: 0 !important;
     box-shadow: none !important;
+    background: #fff !important;
   }
 
   [data-modal-header],

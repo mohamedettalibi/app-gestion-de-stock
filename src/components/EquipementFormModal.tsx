@@ -62,7 +62,7 @@ function FormSection({
   return (
     <section>
       <div className="mb-3 flex items-center gap-2.5">
-        <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-ink-950 text-white">
+        <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-night text-white">
           <Icon size={15} />
         </span>
         <div>

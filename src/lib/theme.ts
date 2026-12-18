@@ -46,16 +46,16 @@ export function serviceMeta(nom: string): ServiceMeta {
     soft: "bg-brand-50",
     text: "text-brand-600",
     border: "border-brand-100",
-    gradient: "from-brand-500 to-amber-400",
-    hex: "#f97316",
+    gradient: "from-brand-500 to-brand-400",
+    hex: "#e05a47",
   };
 }
 
 export const ETAT_COLORS: Record<string, string> = {
-  Fonctionnel: "#10b981",
-  "En panne": "#f43f5e",
+  Fonctionnel: "#22c55e",
+  "En panne": "#e05a47",
   "En réparation": "#f59e0b",
-  "En attente": "#0ea5e9",
+  "En attente": "#38bdf8",
   Réformé: "#94a3b8",
 };
 

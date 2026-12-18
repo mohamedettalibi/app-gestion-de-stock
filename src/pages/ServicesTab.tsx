@@ -188,7 +188,7 @@ export function ServicesTab() {
               <article key={service.id} className="card flex flex-col gap-3 p-4">
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex min-w-0 items-center gap-2.5">
-                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-ink-950 text-white">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-night text-white">
                       <Icon size={17} />
                     </span>
                     <div className="min-w-0">

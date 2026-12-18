@@ -24,6 +24,15 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+function clearLoginReminderFlag(userId?: number | null) {
+  if (!userId) return;
+  try {
+    window.sessionStorage.removeItem(`atelier_login_reminder_shown_${userId}`);
+  } catch {
+    // sessionStorage indisponible : rien à nettoyer.
+  }
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [services, setServices] = useState<Service[]>([]);
@@ -91,6 +100,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (userRef.current) {
         toast.info("Votre session a expiré. Veuillez vous reconnecter.", "Session terminée");
       }
+      clearLoginReminderFlag(userRef.current?.id);
       setUser(null);
       setServices([]);
     };
@@ -109,9 +119,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const logout = useCallback(async () => {
+    const current = userRef.current;
     try {
       await api.logout();
     } finally {
+      clearLoginReminderFlag(current?.id);
       setUser(null);
       setServices([]);
     }
