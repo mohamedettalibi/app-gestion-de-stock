@@ -24,7 +24,7 @@ import {
   Select,
 } from "../components/ui";
 
-export function AuditTab() {
+export function AuditTab({ refreshSignal = 0 }: { refreshSignal?: number }) {
   const [logs, setLogs] = useState<AuditLog[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -71,7 +71,7 @@ export function AuditTab() {
     return () => {
       active = false;
     };
-  }, [search, action, page, pageSize, reloadKey]);
+  }, [search, action, page, pageSize, reloadKey, refreshSignal]);
 
   const pages = Math.max(1, Math.ceil(total / pageSize));
   useEffect(() => {

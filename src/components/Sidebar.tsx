@@ -11,9 +11,7 @@ import {
   Wrench,
 } from "lucide-react";
 import {
-  ACTIVITE_LABELS,
   ROLE_LABELS,
-  activiteAtelier,
   roleCanWrite,
   roleHasGlobalScope,
 } from "../types";
@@ -26,6 +24,7 @@ interface SidebarProps {
   user: AuthUser;
   services: Service[];
   view: AppView;
+  activeServiceId?: number | null;
   onNavigate: (view: AppView) => void;
   onOpenService: (serviceId: number) => void;
   onClose?: () => void;
@@ -95,10 +94,16 @@ function NavItem({
   );
 }
 
+function activiteServiceLabel(service: Service): string {
+  if (service.gestionStock && service.gestionReparation) return "Stock · Réparations";
+  return service.gestionStock ? "Stock" : "Réparations";
+}
+
 export function Sidebar({
   user,
   services,
   view,
+  activeServiceId = null,
   onNavigate,
   onOpenService,
   onClose,
@@ -299,6 +304,7 @@ export function Sidebar({
             const meta = serviceMeta(service.nom);
             const Icon = meta.icon;
             const count = serviceCounts[service.id];
+            const isActive = view === "atelier" && activeServiceId === service.id;
             return (
               <button
                 key={service.id}
@@ -306,33 +312,63 @@ export function Sidebar({
                 onClick={() => handleOpenService(service.id)}
                 title={service.nom}
                 aria-label={service.nom}
+                aria-current={isActive ? "page" : undefined}
+                aria-pressed={isActive}
                 className={cx(
-                  "group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-all duration-200 hover:bg-white/5",
+                  "group relative flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-all duration-200",
+                  isActive
+                    ? "bg-white/[0.08] shadow-sm ring-1 ring-brand-400/35"
+                    : "hover:bg-white/5",
                   collapsed && "lg:justify-center lg:px-0",
                 )}
               >
+                {isActive ? (
+                  <span className="absolute inset-y-2 left-0 w-[3px] rounded-r-full bg-brand-500" />
+                ) : null}
                 <span
                   className={cx(
-                    "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg",
+                    "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition",
                     meta.soft,
+                    isActive && "ring-1 ring-white/15",
                   )}
                 >
                   <Icon size={16} className={meta.text} />
                 </span>
                 <span className={cx("min-w-0 flex-1", collapsed && "lg:hidden")}>
-                  <span className="block truncate text-[12.5px] font-medium text-white/80 group-hover:text-white">
+                  <span
+                    className={cx(
+                      "block truncate text-[12.5px] font-medium transition",
+                      isActive
+                        ? "text-white"
+                        : "text-white/80 group-hover:text-white",
+                    )}
+                  >
                     {service.nom}
                   </span>
-                  <span className="block text-[10px] text-white/35">
-                    {count !== undefined
-                      ? `${formatNumber(count)} items`
-                      : ACTIVITE_LABELS[activiteAtelier(service)]}
+                  <span className="block truncate text-[10px] text-white/35">
+                    {activiteServiceLabel(service)}
                   </span>
                 </span>
+                {count !== undefined ? (
+                  <span
+                    className={cx(
+                      "shrink-0 rounded-md border px-1.5 py-0.5 text-[9.5px] font-semibold tabular-nums transition",
+                      isActive
+                        ? "border-brand-400/30 bg-brand-500/15 text-brand-300"
+                        : "border-white/10 bg-white/[0.04] text-white/40",
+                      collapsed && "lg:hidden",
+                    )}
+                  >
+                    {formatNumber(count)}
+                  </span>
+                ) : null}
                 <ChevronRight
                   size={14}
                   className={cx(
-                    "text-white/20 transition group-hover:translate-x-0.5 group-hover:text-white/50",
+                    "shrink-0 transition group-hover:translate-x-0.5",
+                    isActive
+                      ? "text-brand-300"
+                      : "text-white/20 group-hover:text-white/50",
                     collapsed && "lg:hidden",
                   )}
                 />

@@ -24,6 +24,7 @@ import type {
 
 interface TopbarProps {
   pageTitle: string;
+  breadcrumb?: string[];
   onOpenPassword: () => void;
   onOpenEquipment?: (preset?: EquipmentPreset) => void;
   onOpenReparations?: (preset?: ReparationPreset) => void;
@@ -65,6 +66,7 @@ function roleScopeClasses(role: string): string {
 
 export function Topbar({
   pageTitle,
+  breadcrumb,
   onOpenPassword,
   onOpenEquipment,
   onOpenReparations,
@@ -540,15 +542,47 @@ export function Topbar({
 
       <div className="flex h-[42px] items-center justify-between gap-3 border-t border-ink-100/70 px-5 pr-3 xl:px-7 xl:pr-4">
         <div className="flex min-w-0 items-center gap-2 text-[11px]">
-          <button
-            type="button"
-            onClick={onGoDashboard}
-            className="shrink-0 font-medium text-ink-400 transition hover:text-ink-200"
-          >
-            Tableau de bord
-          </button>
-          <span className="shrink-0 text-ink-300">/</span>
-          <span className="truncate font-semibold text-ink-800">{subtitle}</span>
+          {breadcrumb && breadcrumb.length > 0 ? (
+            breadcrumb.map((part, index) => {
+              const isLast = index === breadcrumb.length - 1;
+              return (
+                <span key={`${part}-${index}`} className="flex min-w-0 items-center gap-2">
+                  {index > 0 ? <span className="shrink-0 text-ink-300">/</span> : null}
+                  {index === 0 ? (
+                    <button
+                      type="button"
+                      onClick={onGoDashboard}
+                      className="shrink-0 font-medium text-ink-400 transition hover:text-ink-200"
+                    >
+                      {part}
+                    </button>
+                  ) : (
+                    <span
+                      className={cx(
+                        isLast
+                          ? "truncate font-semibold text-ink-800"
+                          : "shrink-0 font-medium text-ink-400",
+                      )}
+                    >
+                      {part}
+                    </span>
+                  )}
+                </span>
+              );
+            })
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={onGoDashboard}
+                className="shrink-0 font-medium text-ink-400 transition hover:text-ink-200"
+              >
+                Tableau de bord
+              </button>
+              <span className="shrink-0 text-ink-300">/</span>
+              <span className="truncate font-semibold text-ink-800">{subtitle}</span>
+            </>
+          )}
         </div>
 
         <div className="flex shrink-0 items-center gap-2.5 text-[11px] text-ink-400">

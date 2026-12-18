@@ -24,6 +24,7 @@ export function ReparationImportModal({
   isGlobal,
   userServiceId,
   userServiceNom,
+  defaultServiceId,
 }: {
   open: boolean;
   onClose: () => void;
@@ -32,6 +33,7 @@ export function ReparationImportModal({
   isGlobal: boolean;
   userServiceId: number | null;
   userServiceNom: string | null;
+  defaultServiceId?: number | null;
 }) {
   const toast = useToast();
   const [file, setFile] = useState<File | null>(null);
@@ -50,16 +52,21 @@ export function ReparationImportModal({
     setError(null);
     setImporting(false);
     setAnalyzing(false);
+    const preferred = defaultServiceId
+      ? services.find((service) => service.id === defaultServiceId)
+      : null;
     setServiceId(
       isGlobal
-        ? services[0]
-          ? String(services[0].id)
-          : ""
+        ? preferred
+          ? String(preferred.id)
+          : services[0]
+            ? String(services[0].id)
+            : ""
         : userServiceId
           ? String(userServiceId)
           : "",
     );
-  }, [open, isGlobal, services, userServiceId]);
+  }, [open, isGlobal, services, userServiceId, defaultServiceId]);
 
   const targetServiceId = useMemo(() => {
     const value = Number(serviceId);

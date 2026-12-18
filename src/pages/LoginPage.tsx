@@ -1,83 +1,49 @@
 import { useState, type FormEvent } from "react";
 import {
-  ArrowRight,
-  Boxes,
   CircleAlert,
   Eye,
   EyeOff,
-  Layers,
+  Loader2,
   LockKeyhole,
+  Settings,
+  ShieldCheck,
   UserRound,
-  Wrench,
+  X,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { ApiError } from "../lib/api";
-import { Button, Input } from "../components/ui";
+import { cx } from "../lib/format";
+import { Input } from "../components/ui";
 
-const MODULES = [
-  {
-    titre: "Gestion de stock",
-    description: "Entrées, sorties et états du matériel.",
-    icon: Boxes,
-    tone: "bg-sky-400/10 text-sky-300",
-  },
-  {
-    titre: "Suivi des réparations",
-    description: "Dossiers, statuts et expéditions.",
-    icon: Wrench,
-    tone: "bg-violet-400/10 text-violet-300",
-  },
-  {
-    titre: "Ateliers & activités",
-    description: "Une organisation adaptée à chaque service.",
-    icon: Layers,
-    tone: "bg-emerald-400/10 text-emerald-300",
-  },
-];
+const REMEMBERED_USERNAME_KEY = "atelierpro_remembered_username";
 
-function BrandMark({
-  compact = false,
-  onLight = false,
-}: {
-  compact?: boolean;
-  onLight?: boolean;
-}) {
-  return (
-    <div className="flex items-center gap-3">
-      <img
-        src="/icon.png"
-        alt=""
-        className={
-          compact
-            ? "h-10 w-10 rounded-xl"
-            : "h-12 w-12 rounded-2xl shadow-lg shadow-black/20"
-        }
-      />
-      <div>
-        <p
-          className={`font-bold tracking-tight ${
-            compact ? "text-base" : "text-lg"
-          } ${onLight ? "text-ink-950" : "text-white"}`}
-        >
-          AtelierPro
-        </p>
-        <p
-          className={`text-[10px] font-semibold uppercase tracking-[0.18em] ${
-            onLight ? "text-ink-400" : "text-white/40"
-          }`}
-        >
-          Gestion de matériel
-        </p>
-      </div>
-    </div>
-  );
+function readRememberedUsername(): string {
+  try {
+    return window.localStorage.getItem(REMEMBERED_USERNAME_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function saveRememberedUsername(username: string, remember: boolean) {
+  try {
+    if (remember) {
+      window.localStorage.setItem(REMEMBERED_USERNAME_KEY, username);
+    } else {
+      window.localStorage.removeItem(REMEMBERED_USERNAME_KEY);
+    }
+  } catch {
+    // Stockage local indisponible : la connexion reste possible.
+  }
 }
 
 export function LoginPage() {
   const { login } = useAuth();
-  const [username, setUsername] = useState("");
+  const [username, setUsername] = useState(readRememberedUsername);
   const [password, setPassword] = useState("");
+  const [remember, setRemember] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
+  const [forgotOpen, setForgotOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -93,6 +59,7 @@ export function LoginPage() {
     setSubmitting(true);
     try {
       await login(username.trim(), password);
+      saveRememberedUsername(username.trim(), remember);
     } catch (err) {
       setError(
         err instanceof ApiError
@@ -105,189 +72,167 @@ export function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen bg-surface-2 lg:grid lg:grid-cols-[1.12fr_0.88fr]">
-      {/* Panneau de présentation */}
-      <aside className="relative hidden min-h-screen flex-col justify-between overflow-hidden bg-night p-12 lg:flex xl:p-16">
-        <div
-          className="pointer-events-none absolute inset-0"
-          style={{
-            background:
-              "radial-gradient(900px 620px at 4% -8%, rgba(224,90,71,0.22), transparent 62%), radial-gradient(760px 680px at 108% 108%, rgba(56,189,248,0.12), transparent 64%)",
-          }}
-        />
-        <div
-          className="pointer-events-none absolute inset-0 opacity-[0.045]"
-          style={{
-            backgroundImage:
-              "linear-gradient(rgba(255,255,255,.9) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.9) 1px, transparent 1px)",
-            backgroundSize: "48px 48px",
-          }}
-        />
-        <div className="pointer-events-none absolute -left-40 top-1/3 h-[420px] w-[420px] rounded-full bg-brand-500/10 blur-3xl" />
+    <div className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden bg-surface-2 px-4 py-10">
+      <div
+        className="pointer-events-none absolute inset-0"
+        style={{
+          backgroundImage:
+            "linear-gradient(rgba(255,255,255,0.045) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.045) 1px, transparent 1px)",
+          backgroundSize: "36px 36px",
+        }}
+      />
+      <div
+        className="pointer-events-none absolute inset-0"
+        style={{
+          background:
+            "radial-gradient(620px 420px at 50% 42%, rgba(55,65,78,0.28), transparent 72%)",
+        }}
+      />
 
-        <div className="relative z-10">
-          <BrandMark />
-        </div>
-
-        <div className="relative z-10 max-w-2xl py-12">
-          <div className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-3 py-1.5 text-[11px] font-medium text-white/60">
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-            Plateforme interne de gestion
-          </div>
-
-          <h1 className="mt-6 text-[2.65rem] font-bold leading-[1.08] tracking-tight text-white xl:text-[3.2rem]">
-            La gestion du matériel
-            <br />
-            <span className="bg-gradient-to-r from-brand-300 via-brand-400 to-brand-500 bg-clip-text text-transparent">
-              plus simple au quotidien.
+      <main className="relative z-10 flex w-full max-w-[450px] flex-col items-center">
+        <div className="w-full animate-fade-in overflow-hidden rounded-2xl border border-white/[0.09] bg-surface px-7 py-7 shadow-[0_28px_80px_-32px_rgba(0,0,0,0.85)] sm:px-8 sm:py-8">
+          <div className="flex items-center gap-3">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-brand-500 text-white shadow-lg shadow-brand-500/25">
+              <Settings size={22} strokeWidth={2.2} />
             </span>
-          </h1>
-          <p className="mt-5 max-w-lg text-sm leading-relaxed text-white/55 xl:text-[15px]">
-            Centralisez le suivi du stock, les dossiers de réparation et l'activité de
-            vos ateliers dans une interface unique, claire et rapide.
-          </p>
+            <div className="min-w-0">
+              <p className="truncate text-[18px] font-bold leading-tight tracking-tight text-white">
+                AtelierPro
+              </p>
+              <p className="mt-0.5 truncate text-[9px] font-semibold uppercase tracking-[0.12em] text-ink-400">
+                Gestion de matériel &amp; réparations · v1.0.0
+              </p>
+            </div>
+          </div>
 
-          <div className="mt-10 grid gap-3 sm:grid-cols-3">
-            {MODULES.map((module) => (
-              <div
-                key={module.titre}
-                className="rounded-2xl border border-white/10 bg-white/[0.045] p-4 backdrop-blur-sm transition hover:border-white/15 hover:bg-white/[0.07]"
-              >
-                <span
-                  className={`flex h-9 w-9 items-center justify-center rounded-xl ${module.tone}`}
+          <div className="mt-5 border-t border-white/[0.08]" />
+
+          <div className="mt-6">
+            <h1 className="text-[26px] font-bold leading-tight tracking-tight text-white">
+              Connexion
+            </h1>
+            <p className="mt-1.5 text-[12.5px] leading-relaxed text-ink-400">
+              Accès intranet ateliers — Radar, Radio &amp; Informatique
+            </p>
+          </div>
+
+          <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+            <Input
+              label="Identifiant ou Email"
+              placeholder="Ex : admin ou admin@atelier.pro"
+              autoComplete="username"
+              autoCapitalize="none"
+              spellCheck={false}
+              value={username}
+              onChange={(event) => setUsername(event.target.value)}
+              leadingIcon={<UserRound size={16} />}
+              disabled={submitting}
+              className="h-11 py-2.5 text-[12.5px]"
+            />
+
+            <Input
+              label="Mot de passe"
+              type={showPassword ? "text" : "password"}
+              placeholder="Votre mot de passe"
+              autoComplete="current-password"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              leadingIcon={<LockKeyhole size={16} />}
+              disabled={submitting}
+              className="h-11 py-2.5 pr-11 text-[12.5px]"
+              trailing={
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((value) => !value)}
+                  className="rounded-lg p-1.5 text-ink-400 transition hover:bg-white/[0.06] hover:text-ink-200"
+                  aria-label={
+                    showPassword
+                      ? "Masquer le mot de passe"
+                      : "Afficher le mot de passe"
+                  }
                 >
-                  <module.icon size={17} />
+                  {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
+              }
+            />
+
+            <div className="flex items-center justify-between gap-3 pt-0.5">
+              <label className="flex cursor-pointer select-none items-center gap-2 text-[11.5px] font-medium text-ink-600">
+                <input
+                  type="checkbox"
+                  checked={remember}
+                  onChange={(event) => setRemember(event.target.checked)}
+                  className="h-3.5 w-3.5 rounded border-white/20 bg-white/[0.06] accent-emerald-500"
+                />
+                Rester connecté
+              </label>
+              <button
+                type="button"
+                onClick={() => setForgotOpen((open) => !open)}
+                aria-expanded={forgotOpen}
+                className="text-[11.5px] font-medium text-ink-400 underline-offset-2 transition hover:text-ink-200 hover:underline"
+              >
+                Mot de passe oublié ?
+              </button>
+            </div>
+
+            {forgotOpen ? (
+              <div
+                role="status"
+                className="flex items-start gap-2.5 rounded-xl border border-sky-400/25 bg-sky-500/10 px-3.5 py-3 text-[11px] leading-relaxed text-sky-200"
+              >
+                <LockKeyhole size={14} className="mt-0.5 shrink-0" />
+                <span className="min-w-0 flex-1">
+                  Contactez votre administrateur pour obtenir une réinitialisation
+                  sécurisée de votre mot de passe.
                 </span>
-                <p className="mt-3 text-[13px] font-semibold text-white/90">
-                  {module.titre}
-                </p>
-                <p className="mt-1 text-[11px] leading-relaxed text-white/40">
-                  {module.description}
-                </p>
+                <button
+                  type="button"
+                  onClick={() => setForgotOpen(false)}
+                  aria-label="Masquer l'aide de réinitialisation"
+                  className="rounded p-0.5 text-sky-300/70 transition hover:bg-white/10 hover:text-white"
+                >
+                  <X size={13} />
+                </button>
               </div>
-            ))}
-          </div>
-        </div>
+            ) : null}
 
-        <div className="relative z-10 flex items-center justify-between border-t border-white/10 pt-6 text-[11px] text-white/35">
-          <span>© 2026 AtelierPro</span>
-          <span>Version 1.0</span>
-        </div>
-      </aside>
-
-      {/* Formulaire */}
-      <main className="relative flex min-h-screen flex-col overflow-hidden bg-surface-2">
-        <div className="pointer-events-none absolute inset-0">
-          <div className="absolute -right-24 -top-24 h-72 w-72 rounded-full bg-brand-200/30 blur-3xl" />
-          <div className="absolute -bottom-20 -left-20 h-72 w-72 rounded-full bg-sky-200/20 blur-3xl" />
-        </div>
-
-        <div className="relative flex flex-1 flex-col items-center justify-center px-5 py-10 sm:px-10">
-          <div className="w-full max-w-[430px] animate-fade-in">
-            <div className="mb-8 flex items-center justify-between lg:hidden">
-              <BrandMark compact onLight />
-              <span className="rounded-full border border-ink-200 bg-surface px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-ink-500">
-                Espace interne
-              </span>
-            </div>
-
-            <div className="overflow-hidden rounded-[26px] border border-ink-200 bg-surface shadow-[0_24px_70px_-30px_rgba(0,0,0,0.65)]">
-              <div className="h-1 w-full bg-gradient-to-r from-brand-500 via-brand-400 to-brand-300" />
-              <div className="p-7 sm:p-9">
-                <div className="flex items-start justify-between gap-4">
-                  <div className="min-w-0">
-                    <div className="inline-flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.16em] text-brand-600">
-                      <span className="h-1.5 w-1.5 rounded-full bg-brand-500" />
-                      Espace interne
-                    </div>
-                    <h2 className="mt-3 text-[26px] font-bold leading-tight tracking-tight text-ink-950">
-                      Connexion
-                    </h2>
-                    <p className="mt-1.5 text-sm leading-relaxed text-ink-500">
-                      Saisissez vos identifiants pour accéder à votre espace de gestion.
-                    </p>
-                  </div>
-                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-night text-white shadow-lg shadow-black/20">
-                    <LockKeyhole size={19} />
-                  </span>
-                </div>
-
-                <form onSubmit={handleSubmit} className="mt-7 space-y-4">
-                  <Input
-                    label="Identifiant"
-                    placeholder="Votre identifiant"
-                    autoComplete="username"
-                    autoCapitalize="none"
-                    spellCheck={false}
-                    autoFocus
-                    value={username}
-                    onChange={(event) => setUsername(event.target.value)}
-                    leadingIcon={<UserRound size={16} />}
-                    disabled={submitting}
-                  />
-
-                  <Input
-                    label="Mot de passe"
-                    type={showPassword ? "text" : "password"}
-                    placeholder="Votre mot de passe"
-                    autoComplete="current-password"
-                    value={password}
-                    onChange={(event) => setPassword(event.target.value)}
-                    leadingIcon={<LockKeyhole size={16} />}
-                    disabled={submitting}
-                    trailing={
-                      <button
-                        type="button"
-                        onClick={() => setShowPassword((value) => !value)}
-                        className="rounded-lg p-1.5 text-ink-400 transition hover:bg-ink-100 hover:text-ink-700"
-                        aria-label={
-                          showPassword
-                            ? "Masquer le mot de passe"
-                            : "Afficher le mot de passe"
-                        }
-                      >
-                        {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-                      </button>
-                    }
-                  />
-
-                  {error ? (
-                    <div
-                      role="alert"
-                      className="flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-3 text-sm text-rose-700"
-                    >
-                      <CircleAlert size={17} className="mt-0.5 shrink-0" />
-                      <span>{error}</span>
-                    </div>
-                  ) : null}
-
-                  <Button
-                    type="submit"
-                    className="h-12 w-full rounded-xl text-sm shadow-lg shadow-brand-600/20"
-                    loading={submitting}
-                    rightIcon={!submitting ? <ArrowRight size={17} /> : undefined}
-                  >
-                    Se connecter
-                  </Button>
-                </form>
-
-                <div className="mt-6 border-t border-ink-100 pt-5">
-                  <p className="flex items-start gap-2 text-[11px] leading-relaxed text-ink-400">
-                    <LockKeyhole size={13} className="mt-0.5 shrink-0 text-ink-300" />
-                    <span>
-                      Mot de passe oublié ? Contactez votre administrateur pour une
-                      réinitialisation.
-                    </span>
-                  </p>
-                </div>
+            {error ? (
+              <div
+                role="alert"
+                className="flex items-start gap-2.5 rounded-xl border border-rose-400/30 bg-rose-500/10 px-3.5 py-3 text-[12px] text-rose-200"
+              >
+                <CircleAlert size={16} className="mt-0.5 shrink-0" />
+                <span className="min-w-0 break-words">{error}</span>
               </div>
-            </div>
+            ) : null}
 
-            <div className="mt-6 flex items-center justify-between px-1 text-[11px] text-ink-400">
-              <span>AtelierPro v1.0</span>
-              <span>Gestion de matériel & maintenance</span>
-            </div>
-          </div>
+            <button
+              type="submit"
+              disabled={submitting}
+              className={cx(
+                "inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-brand-500 px-4 text-sm font-semibold text-white shadow-lg shadow-brand-500/20 transition hover:bg-brand-600 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-500/25",
+                submitting && "cursor-not-allowed opacity-70",
+              )}
+            >
+              {submitting ? (
+                <Loader2 size={17} className="animate-spin" />
+              ) : (
+                <LockKeyhole size={16} />
+              )}
+              Se connecter
+            </button>
+          </form>
+        </div>
+
+        <div className="mt-7 flex flex-col items-center gap-2.5 text-center">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/25 bg-emerald-500/10 px-3 py-1 text-[10.5px] font-medium text-emerald-300">
+            <ShieldCheck size={12} />
+            Connexion sécurisée · Chiffrement SSL
+          </span>
+          <p className="text-[10.5px] text-ink-400/75">
+            © 2026 AtelierPro — Plateforme interne d'ateliers techniques · v1.0.0
+          </p>
         </div>
       </main>
     </div>

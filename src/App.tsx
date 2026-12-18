@@ -6,12 +6,14 @@ import { DashboardPage } from "./pages/DashboardPage";
 import { EquipmentPage } from "./pages/EquipmentPage";
 import { ReparationsPage } from "./pages/ReparationsPage";
 import { AdminPage } from "./pages/AdminPage";
+import { AtelierPage } from "./pages/AtelierPage";
 import { Sidebar } from "./components/Sidebar";
 import { Topbar } from "./components/Topbar";
 import { ChangePasswordModal } from "./components/ChangePasswordModal";
 import { LoginReminderToast } from "./components/LoginReminderToast";
 import { useSidebarState } from "./hooks/useSidebarState";
 import { api } from "./lib/api";
+import { shortServiceName } from "./lib/format";
 import { roleHasGlobalScope } from "./types";
 import type {
   AppView,
@@ -25,6 +27,7 @@ const PAGE_TITLES: Record<AppView, string> = {
   equipment: "Gestion du matériel",
   reparations: "Suivi des réparations",
   admin: "Administration",
+  atelier: "Atelier",
 };
 
 function Splash() {
@@ -57,6 +60,7 @@ function Splash() {
 function AuthenticatedApp() {
   const { user, services, refreshSession } = useAuth();
   const [view, setView] = useState<AppView>("dashboard");
+  const [activeServiceId, setActiveServiceId] = useState<number | null>(null);
   const [equipmentPreset, setEquipmentPreset] = useState<EquipmentPreset>({});
   const [equipmentKey, setEquipmentKey] = useState(0);
   const [reparationPreset, setReparationPreset] = useState<ReparationPreset>({});
@@ -160,6 +164,18 @@ function AuthenticatedApp() {
   }, [canStock, canRepair, view]);
 
   useEffect(() => {
+    if (view !== "atelier" || activeServiceId == null) return;
+    const service = services.find((item) => item.id === activeServiceId);
+    if (!service) return;
+    const hasStockAccess = canStock && service.gestionStock;
+    const hasRepairAccess = canRepair && service.gestionReparation;
+    if (!hasStockAccess && !hasRepairAccess) {
+      setActiveServiceId(null);
+      setView("dashboard");
+    }
+  }, [view, activeServiceId, services, canStock, canRepair]);
+
+  useEffect(() => {
     window.scrollTo({ top: 0, behavior: "smooth" });
   }, [view]);
 
@@ -230,8 +246,31 @@ function AuthenticatedApp() {
       setReparationPreset({});
       setReparationKey((value) => value + 1);
     }
+    if (nextView !== "atelier") {
+      setActiveServiceId(null);
+    }
     setView(nextView);
   };
+
+  const openAtelier = (serviceId: number) => {
+    const service = services.find((item) => item.id === serviceId);
+    if (!service) return;
+    const hasStockAccess = canStock && service.gestionStock;
+    const hasRepairAccess = canRepair && service.gestionReparation;
+    if (!hasStockAccess && !hasRepairAccess) return;
+    closeMobileDrawer();
+    setActiveServiceId(serviceId);
+    setView("atelier");
+  };
+
+  const activeService =
+    activeServiceId != null
+      ? services.find((item) => item.id === activeServiceId) ?? null
+      : null;
+  const atelierTitle =
+    activeService != null
+      ? `Atelier ${shortServiceName(activeService.nom)}`
+      : PAGE_TITLES.atelier;
 
   return (
     <div className="min-h-screen bg-surface-2">
@@ -246,16 +285,9 @@ function AuthenticatedApp() {
         user={user}
         services={services}
         view={view}
+        activeServiceId={view === "atelier" ? activeServiceId : null}
         onNavigate={navigate}
-        onOpenService={(serviceId) => {
-          const service = services.find((item) => item.id === serviceId);
-          // Un atelier sans stock mais avec réparations ouvre directement son suivi.
-          if (service && !service.gestionStock && service.gestionReparation) {
-            openReparations({ serviceId });
-          } else {
-            openEquipment({ serviceId });
-          }
-        }}
+        onOpenService={openAtelier}
         onClose={closeMobileDrawer}
         collapsed={isSidebarCollapsed}
         onToggle={toggleSidebar}
@@ -268,7 +300,16 @@ function AuthenticatedApp() {
         }`}
       >
         <Topbar
-          pageTitle={PAGE_TITLES[view]}
+          pageTitle={view === "atelier" ? atelierTitle : PAGE_TITLES[view]}
+          breadcrumb={
+            view === "atelier" && activeService
+              ? ["Espace de travail", "Les Ateliers", atelierTitle]
+              : view === "admin"
+                ? ["Espace de travail", "Administration"]
+                : view === "reparations"
+                  ? ["Espace de travail", "Suivi des réparations"]
+                  : undefined
+          }
           onOpenPassword={() => setPasswordOpen(true)}
           onOpenEquipment={openEquipment}
           onOpenReparations={openReparations}
@@ -294,6 +335,13 @@ function AuthenticatedApp() {
             <ReparationsPage key={reparationKey} preset={reparationPreset} />
           ) : null}
           {view === "admin" ? <AdminPage /> : null}
+          {view === "atelier" ? (
+            <AtelierPage
+              key={activeServiceId ?? "none"}
+              service={activeService}
+              onBack={() => navigate("dashboard")}
+            />
+          ) : null}
         </main>
       </div>
 

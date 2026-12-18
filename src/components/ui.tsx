@@ -797,7 +797,10 @@ export function Tabs({
   onChange: (id: string) => void;
 }) {
   return (
-    <div className="flex flex-wrap gap-1 rounded-xl border border-ink-200 bg-surface p-1 shadow-sm">
+    <div
+      role="tablist"
+      className="flex min-w-0 gap-1 overflow-x-auto border-b border-ink-100 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+    >
       {tabs.map((tab) => {
         const Icon = tab.icon;
         const isActive = tab.id === active;
@@ -805,21 +808,25 @@ export function Tabs({
           <button
             key={tab.id}
             type="button"
+            role="tab"
+            aria-selected={isActive}
             onClick={() => onChange(tab.id)}
             className={cx(
-              "inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition",
+              "-mb-px inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-t-lg border-b-2 px-3 py-2.5 text-[11.5px] font-semibold transition",
               isActive
-                ? "bg-night text-white shadow-sm"
-                : "text-ink-500 hover:bg-ink-50 hover:text-ink-800",
+                ? "border-brand-500 bg-white/[0.045] text-ink-950"
+                : "border-transparent text-ink-400 hover:bg-white/[0.025] hover:text-ink-200",
             )}
           >
-            {Icon ? <Icon size={15} /> : null}
+            {Icon ? <Icon size={14} /> : null}
             {tab.label}
             {typeof tab.count === "number" ? (
               <span
                 className={cx(
-                  "rounded-full px-1.5 py-0.5 text-[10px] font-bold",
-                  isActive ? "bg-white/15 text-white" : "bg-ink-100 text-ink-500",
+                  "rounded-md px-1.5 py-0.5 text-[9.5px] font-bold",
+                  isActive
+                    ? "bg-brand-500/20 text-brand-300"
+                    : "bg-white/[0.05] text-ink-400",
                 )}
               >
                 {tab.count}

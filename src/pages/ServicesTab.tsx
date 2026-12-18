@@ -149,9 +149,14 @@ function ServiceFormModal({
   );
 }
 
-export function ServicesTab() {
-  const { services } = useAuth();
+export function ServicesTab({ refreshSignal = 0 }: { refreshSignal?: number }) {
+  const { services, refreshServices } = useAuth();
   const [formOpen, setFormOpen] = useState(false);
+
+  useEffect(() => {
+    if (refreshSignal <= 0) return;
+    void refreshServices();
+  }, [refreshSignal, refreshServices]);
 
   return (
     <div className="space-y-4">

@@ -24,7 +24,7 @@ export function roleCanWrite(role: Role | undefined | null): boolean {
   return Boolean(role) && role !== "DASHBOARD";
 }
 
-export type AppView = "dashboard" | "equipment" | "reparations" | "admin";
+export type AppView = "dashboard" | "equipment" | "reparations" | "admin" | "atelier";
 
 export type EquipementEtat =
   | "Fonctionnel"

@@ -61,7 +61,7 @@ function formatBytes(bytes: number): string {
   return `${value.toFixed(index === 0 ? 0 : 1)} ${units[index]}`;
 }
 
-export function BackupTab() {
+export function BackupTab({ refreshSignal = 0 }: { refreshSignal?: number }) {
   const { refreshSession } = useAuth();
   const toast = useToast();
   const [backups, setBackups] = useState<BackupInfo[]>([]);
@@ -102,7 +102,7 @@ export function BackupTab() {
     return () => {
       active = false;
     };
-  }, [reloadKey]);
+  }, [reloadKey, refreshSignal]);
 
   useEffect(() => {
     let active = true;
@@ -131,7 +131,7 @@ export function BackupTab() {
     return () => {
       active = false;
     };
-  }, [scheduleReloadKey]);
+  }, [scheduleReloadKey, refreshSignal]);
 
   const totalSize = useMemo(
     () => backups.reduce((sum, item) => sum + item.sizeBytes, 0),
